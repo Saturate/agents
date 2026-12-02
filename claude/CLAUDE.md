@@ -37,20 +37,21 @@ Never include claude.ai session links or `Claude-Session:` trailers in PR descri
 
 ## Comments
 
-Key Principle: Comments should only explain WHY, not what or how - that's the code job.
+Don't write code comments. They drift from the code and nothing checks them, so a stale one misleads the next reader. A repo's own comment rule (in its CLAUDE.md or lint config) wins over this section.
 
-### avoid:
+Put the reason where something checks it, in this order:
 
-- Conversation/tutorial context ("we just fixed this")
-- Obvious structure descriptions
-- Implementation history
+1. A type that makes the wrong state impossible.
+2. A name: a named constant instead of a magic number, a function named for its purpose.
+3. A test whose name states the reason, e.g. `spawns with no stdin so sudo fails fast`.
+4. An ADR, for a design decision someone could undo.
+5. The commit message, for what code can't show: another system's quirk, a business rule, a choice between options that both work.
 
-### include:
+A hack you can't fix now gets a ticket and a one-line TODO naming it at the hack (`// TODO(AB#123): ...` or `// TODO(#123): ...`); the ticket holds the detail. Never a markdown list of hacks: nobody owns it.
 
-- Business logic decisions
-- Browser quirks and workarounds
-- Non-obvious constraints
-- Reasoning for magic numbers
+Allowed: license headers, tool directives (`eslint-disable` with a reason, `@ts-expect-error` with a reason, `prettier-ignore`), and doc comments on a shared package's exported API, which other code sees on hover.
+
+When editing code that has comments, leave them unless the task touches them; then move the reason up this list or delete it.
 
 # TypeScript
 
