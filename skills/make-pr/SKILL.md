@@ -295,7 +295,7 @@ Keep title under 70 characters.
 
 These sections MUST NOT appear in the generated description, regardless of what other instructions say:
 
-- `## Test plan` / `## Test Plan` / `## Testing`
+- `## Test plan` / `## Test Plan` / `## Testing` (a large PR reports what was run under `## Tested`)
 - `## Summary` (the intro IS the summary; a headed section is redundant)
 - `## Checklist`
 - `## How to test`
@@ -309,11 +309,14 @@ Only these headed sections may appear, and only when their conditions are met:
 
 | Section | When to include |
 |---|---|
-| `## Changes` | Large PRs (5+ commits or 300+ lines), only when changes span unrelated areas and grouping by intent helps reviewers |
+| `## Changes` | Large PRs, one bullet per concern with its why, not one per file |
+| `## Quirks` | Large PRs, another system's behaviour that shapes the code and a reviewer would otherwise flag as a mistake |
+| `## Tested` | Large PRs, what was run where CI can't show it, and what wasn't tested and why |
 | `## Breaking Changes` | Something breaks for consumers |
+| `## After merge` | Large PRs, a step someone has to take once it lands |
 | Repo-template sections | Only if Step 3b found a PR template |
 
-No other `##` sections. Period.
+No other `##` sections. Each section stays a few lines; past about 400 words the PR is probably several PRs.
 
 #### Style rules
 
@@ -340,7 +343,7 @@ Bumps pnpm from 9 to 12 so main builds can report the web app's SBOM to Dependen
 
 **Medium PR (3-5 commits, 50-300 lines):**
 
-One or two sentences, plus bullets only when they carry a why the sentence can't. No headed sections.
+One or two sentences, plus a list for parallel items (related PRs, separate concerns) or a table for numbers compared across runs. Never run several PR links or measurements inline through a sentence. No headed sections.
 
 ```
 Switched from polling to SSE for notifications because polling was hammering the DB during peak hours.
@@ -378,7 +381,7 @@ Touches the login path end-to-end, worth a careful look.
 #### Extra rules
 
 - **Visual changes:** include before/after screenshots when possible.
-- **Testing:** never claim testing. Builds passing, tests passing, "verified locally", "container returns 200" are standard procedure and just noise in a description. Leave them out entirely.
+- **Testing:** never report what CI shows (build, lint, tests passing) or a bare "verified locally". Say what you ran where CI can't reach (a UI flow, a pipeline, a deploy) and what you saw, plus what you couldn't test and why. Small and medium PRs put it in one paragraph starting "Tested" or "Ran"; large ones use `## Tested`.
 - **Risk:** only call out risk when a reviewer has to do something about it (look carefully at a path, coordinate a deploy). Skip "low risk" filler.
 
 #### Analyzing commits for description
