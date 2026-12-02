@@ -74,6 +74,21 @@ const STORE_KEY = 'allowed-gates'
 // sessionKey: one hooks module can serve several sessions (teammates).
 const sessionAllowed = new Map<string, Set<string>>()
 
+// Sessions whose person switched the approval dialogs off. Never written
+// down, so every new session starts with them on.
+const gatesOff = new Set<string>()
+
+async function isOff($: EngineInterface): Promise<boolean> {
+  return $.session.id().then(id => gatesOff.has(id), () => false)
+}
+
+async function setOff($: EngineInterface, off: boolean): Promise<void> {
+  const id = await $.session.id()
+  if (off) gatesOff.add(id)
+  else gatesOff.delete(id)
+  changed($)
+}
+
 async function sessionKey($: EngineInterface, scope: string | undefined): Promise<string | undefined> {
   if (scope === undefined) return undefined
   return $.session.id().then(id => `${id}\n${scope}`, () => undefined)
@@ -606,13 +621,50 @@ export const register: Register = on => {
     )
   })
 
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const off = await isOff($)
+    const { Box, Button, Text } = $.ui.resolve(e)
+    return (
+      <Box>
+        {off ? (
+          <Text color="warning">Approvals off: gated calls run without asking, except force pushes, hard resets and forks. </Text>
+        ) : (
+          <Text dimColor>Approvals on </Text>
+        )}
+        <Button
+          key="approvals"
+          label={off ? 'Turn on' : 'Turn off'}
+          variant={off ? 'primary' : undefined}
+          onPress={async () => setOff($, !(await isOff($)))}
+        />
+      </Box>
+    )
+  })
+
   on('session.start', async ($, e, next) => {
     await loadRules($)
-    await $.command.register({ name: 'gates', description: 'List the approval gates always allowed, or reset them all', argumentHint: '[reset]' })
+    await $.command.register({
+      name: 'gates',
+      description: 'List the approval gates always allowed, reset them, or switch the approval dialogs on or off for this session',
+      argumentHint: '[reset|on|off]',
+    })
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'gates' }, async ($, e) => {
+    const arg = e.args.trim()
+    if (arg === 'on' || arg === 'off') {
+      // The model must not switch off the dialogs that ask about its own calls.
+      const by = e.origin?.kind
+      if (by !== 'composer' && by !== 'bridge') return { text: 'only the person can switch approvals, by typing /gates on or /gates off.' }
+      try {
+        await setOff($, arg === 'off')
+      } catch {
+        return { text: 'could not switch approvals.' }
+      }
+      return { text: arg === 'off' ? 'approvals are off for this session; force pushes, hard resets and forks still ask.' : 'approvals are on.' }
+    }
     let allowed: Map<string, Set<string>>
     let all: Rule[]
     let prefix: string | undefined
@@ -640,9 +692,11 @@ export const register: Register = on => {
     const mine = new Map<string, Set<string>>()
     for (const [key, ids] of sessionAllowed) if (prefix !== undefined && key.startsWith(prefix)) mine.set(key.slice(prefix.length), ids)
     const session = list(mine)
-    if (always.length === 0 && session.length === 0) return { text: 'no gates are always allowed.' }
+    const status = (await isOff($)) ? ['approvals are off for this session (/gates on).'] : []
+    if (always.length === 0 && session.length === 0) return { text: [...status, 'no gates are always allowed.'].join('\n') }
     return {
       text: [
+        ...status,
         ...(always.length > 0 ? ['always allowed (/gates reset to undo):', ...always] : []),
         ...(session.length > 0 ? ['allowed for this session:', ...session] : []),
       ].join('\n'),
@@ -679,6 +733,7 @@ export const register: Register = on => {
   })
   on('session.end', ($, e, next) => {
     loaded.clear()
+    gatesOff.delete(e.sessionId)
     for (const key of sessionAllowed.keys()) if (key.startsWith(`${e.sessionId}\n`)) sessionAllowed.delete(key)
     return next(e)
   })
@@ -714,9 +769,13 @@ export const register: Register = on => {
         const scope = await scopeOf($, e, command, formatted, verdict.gates).catch(() => undefined)
         const session = await sessionKey($, scope)
         const allowed = await allowedIn($, scope, session)
-        const asking = verdict.gates.filter(g => neverAlways(g) || !allowed.has(ruleId(g)))
+        // Off skips the dialogs a person may always-allow; force pushes, hard
+        // resets and confirm-each calls are judged per call even then.
+        const off = await isOff($)
+        const asking = verdict.gates.filter(g => neverAlways(g) || (!off && !allowed.has(ruleId(g))))
         if (asking.length === 0) {
-          $.ui.log(`skill-router: allowed in ${scope ?? 'this project'} (/gates to review): ${oneLine(preview(formatted.text))}`)
+          const why = off ? 'approvals are off (/gates on)' : `allowed in ${scope ?? 'this project'} (/gates to review)`
+          $.ui.log(`skill-router: ${why}: ${oneLine(preview(formatted.text))}`)
         } else {
           const files = command !== undefined ? await bodyFiles($, command, formatted, verdict.gates) : ''
           // Named by a gate still asking, not one already allowed.

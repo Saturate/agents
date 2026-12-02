@@ -949,3 +949,69 @@ test('a lease push with a no-break space or vertical tab between words is not al
   expect(setup.asked.length).toBe(3)
   expect(setup.ran).toEqual([LEASE])
 })
+
+const BAND = {
+  plugin: 'skill-router',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 10,
+    bodyColumns: 100,
+    scroll: { offset: 0, bodyRows: 10 },
+    view: {},
+  },
+} as const
+
+test('the band turns approvals off and on, and off still asks before a force push', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], logged: [] }
+  engine(on, setup)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: /Approvals on/ }))?.text).toBe('Approvals on ')
+
+    await ui.press({ key: 'approvals' })
+    expect((await ui.find({ type: 'Text', text: /Approvals off/ })) !== undefined).toBe(true)
+    await $.tool.call({ tool: 'Bash', command: `gh pr comment 1 --body "${surface}"` })
+    await $.tool.call({ tool: 'Bash', command: 'git reset --hard' })
+
+    await ui.press({ key: 'approvals' })
+    expect((await ui.find({ type: 'Text', text: /Approvals on/ })) !== undefined).toBe(true)
+    await ui.unmount()
+  }
+
+  expect(setup.ran).toEqual(['gh pr comment 1 --body "terminal"', 'gh pr comment 1 --body "desktop"'])
+  expect(setup.asked.length).toBe(2)
+  expect(setup.asked.every(q => q.includes('git reset --hard'))).toBe(true)
+  expect(setup.logged?.some(l => l.includes('approvals are off'))).toBe(true)
+
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 2 --body "back on"' })
+  expect(setup.asked.length).toBe(3)
+})
+
+test('approvals are off only in the session that turned them off', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'approvals' })
+  await ui.unmount()
+  setup.sessionId = 's2'
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+
+  expect(setup.asked.length).toBe(1)
+  expect(setup.ran).toEqual([])
+})
+
+test('only the person can switch approvals off by command', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  const out = JSON.stringify(await $.command.run({ command: 'gates', args: 'off' }))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+
+  expect(out).toContain('only the person')
+  expect(setup.asked.length).toBe(1)
+})
