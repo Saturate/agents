@@ -621,25 +621,9 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey) return next(e)
-    const off = await isOff($)
-    const { Box, Button, Text } = $.ui.resolve(e)
-    return (
-      <Box>
-        {off ? (
-          <Text color="warning">Approvals off: gated calls run without asking, except force pushes, hard resets and forks. </Text>
-        ) : (
-          <Text dimColor>Approvals on </Text>
-        )}
-        <Button
-          key="approvals"
-          label={off ? 'Turn on' : 'Turn off'}
-          variant={off ? 'primary' : undefined}
-          onPress={async () => setOff($, !(await isOff($)))}
-        />
-      </Box>
-    )
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    if (!(await isOff($))) return next(e)
+    return next({ ...e, props: { ...e.props, modes: [...e.props.modes, 'approvals off'] } })
   })
 
   on('session.start', async ($, e, next) => {
