@@ -37,7 +37,6 @@ Or via the repo install script:
 | `Notification` | `notifications-YYYY-MM-DD.jsonl` | Notification content |
 | `PermissionRequest` | `permissions-YYYY-MM-DD.jsonl` | Tool, path, decision |
 | `ConfigChange` | `configs-YYYY-MM-DD.jsonl` | Changed config key/value |
-| `WorktreeCreate` / `WorktreeRemove` | `worktrees-YYYY-MM-DD.jsonl` | Worktree path, branch |
 | `TaskCompleted` / `TeammateIdle` | `tasks-YYYY-MM-DD.jsonl` | Task summary |
 
 All files are appended line-by-line (JSONL). Each entry includes `session_id`, `project`, `timestamp`, and relevant event fields.
