@@ -16,8 +16,10 @@ Ignore the built-in PR template. A repo's own PR skill or template wins over thi
 
 Size by how much the reviewer has to judge, not line count, and use the smallest size that fits:
 - Small (one concern): one to three sentences, no headings.
-- Medium (one or two decisions or risks): short paragraphs, at most four plain bullets, no headings.
-- Large (at least two independent concerns, or a breaking change): an opening paragraph, then only the sections that have content: `## Changes`, `## Quirks`, `## Tested`, `## Breaking Changes`, `## After merge`.
+- Medium (one or two decisions or risks): short paragraphs, no headings.
+- Large (at least two independent concerns, or a breaking change): an opening paragraph, then only the sections that have content: `## Changes`, `## Quirks`, `## Tested`, `## Breaking Changes`, `## After merge`. Each section stays a few lines; past about 400 words the PR is probably several PRs.
+
+Format follows the content, at any size: prose for the why, a list for parallel items (related PRs, separate concerns), a table for numbers compared across runs or before and after. Never run links to other PRs or numbers for several items inline through a sentence.
 
 Open with why and one sentence of intended behaviour. Name every concern the diff touches and nothing it doesn't. When part of it is risky, say where to look. Testing: only what the author ran, where CI can't show it, plus what wasn't tested and why; never inferred from the diff. A description that won't fit its size means the PR should be split. Update the description when review pushes change the PR.
 
