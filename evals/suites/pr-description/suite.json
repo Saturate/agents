@@ -1,8 +1,13 @@
 {
-  "dimensions": {"accuracy": 0.35, "scannability": 0.25, "coverage": 0.2, "concision": 0.2},
+  "dimensions": {
+    "accuracy": 0.35,
+    "scannability": 0.25,
+    "coverage": 0.2,
+    "concision": 0.2
+  },
   "dimension_help": {
     "accuracy": "every claim matches the diff and the author notes; nothing about behaviour or testing is invented",
-    "scannability": "a reviewer finds the why, each decision or risk, and what was and wasn't tested within seconds",
+    "scannability": "a reviewer finds the why, each decision or risk, and what was and wasn't tested within seconds. The layout fits the content: prose for reasoning that only makes sense read together, a list for parallel items, a table for comparisons, a heading only where a reader scans sections, and white space between points. A list that chops one argument into fragments and a paragraph that runs parallel findings into each other both lose here",
     "coverage": "names every concern the diff touches and nothing it doesn't, and says where to look when part of it is risky",
     "concision": "no filler, no file inventory, no restating what the diff view or CI already shows"
   },

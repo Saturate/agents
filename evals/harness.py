@@ -17,6 +17,8 @@ REPO = Path(__file__).resolve().parents[1]
 NO_TOOLS_NOTE = "This session has no tools. Answer in plain text only and never write tool-call markup."
 CALL_TIMEOUT_SECONDS = 600
 LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+HUMAN_SCORES = "human-scores.jsonl"
+HUMAN_LABEL_SALT = "human"
 
 
 def read_jsonl(path):
@@ -25,18 +27,23 @@ def read_jsonl(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def heading_lines(lines):
+    in_fence = False
+    for index, line in enumerate(lines):
+        if re.match(r"^\s*(```|~~~)", line):
+            in_fence = not in_fence
+            continue
+        match = None if in_fence else re.match(r"^(#+)\s+(.*?)\s*$", line)
+        if match:
+            yield index, len(match.group(1)), match.group(2)
+
+
 def extract_section(text, heading):
     lines = text.splitlines()
-    for start, line in enumerate(lines):
-        match = re.match(r"^(#+)\s+(.*?)\s*$", line)
-        if match and match.group(2) == heading:
-            level = len(match.group(1))
-            end = len(lines)
-            for index in range(start + 1, len(lines)):
-                other = re.match(r"^(#+)\s", lines[index])
-                if other and len(other.group(1)) <= level:
-                    end = index
-                    break
+    headings = list(heading_lines(lines))
+    for position, (start, level, title) in enumerate(headings):
+        if title == heading:
+            end = next((index for index, other, _ in headings[position + 1:] if other <= level), len(lines))
             return "\n".join(lines[start:end]).strip()
     raise ValueError(f"heading not found: {heading}")
 
@@ -47,6 +54,8 @@ def parse_arm(spec):
         raise ValueError(f"arm must be name=source, got {spec!r}")
     if source == "none":
         return {"name": name, "source": "none", "instructions": ""}
+    if source.startswith("case:"):
+        return {"name": name, "source": source, "instructions": "", "case_field": source.removeprefix("case:")}
     path_part, *headings = source.split("#")
     path = Path(path_part).expanduser()
     path = path if path.is_absolute() else REPO / path
@@ -66,7 +75,24 @@ def load_suite(suite_dir):
     weights = config["dimensions"]
     if abs(sum(weights.values()) - 1) > 1e-9:
         raise ValueError("dimension weights must sum to 1")
+    refs_path = suite_dir / "refs.json"
+    config["refs"] = json.loads(refs_path.read_text(encoding="utf-8")) if refs_path.exists() else {}
     return config, cases
+
+
+REF_PATTERN = re.compile(r"(?<![\w/\[])(!|AB#|#)(\d{1,6})\b")
+
+
+def expand_refs(text, refs):
+    if not refs:
+        return text
+
+    def replace(match):
+        key = match.group(0)
+        title = refs.get(key)
+        return f"[{key} {title}]" if title else key
+
+    return REF_PATTERN.sub(replace, text)
 
 
 def build_task_prompt(case, arm):
@@ -123,6 +149,10 @@ def command_run(args):
     arms = [parse_arm(spec) for spec in args.arm]
     if len({arm["name"] for arm in arms}) != len(arms):
         raise ValueError("arm names must be unique")
+    for arm in arms:
+        missing = [c["id"] for c in cases if "case_field" in arm and not c.get(arm["case_field"])]
+        if missing:
+            raise ValueError(f"arm {arm['name']}: cases without {arm['case_field']!r}: {', '.join(missing)}")
     out = Path(args.out).resolve() if args.out else suite_dir / "results" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     cli_version = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
@@ -146,7 +176,10 @@ def command_run(args):
 
     def worker(job):
         case, trial, arm = job
-        result = call_claude(build_task_prompt(case, arm), args.model, args.effort, args.max_usd_per_call)
+        if "case_field" in arm:
+            result = {"text": case[arm["case_field"]], "cost_usd": 0, "output_tokens": None}
+        else:
+            result = call_claude(build_task_prompt(case, arm), args.model, args.effort, args.max_usd_per_call)
         row = {"case_id": case["id"], "trial": trial, "arm": arm["name"], **result}
         with lock:
             with responses_path.open("a", encoding="utf-8") as handle:
@@ -174,7 +207,7 @@ def build_judge_prompt(config, case, responses_by_label):
         "## What a good response must do", *[f"- {item}" for item in case.get("criteria", [])], "",
     ]
     for label in sorted(responses_by_label):
-        parts += [f"## Response {label}", responses_by_label[label].strip(), ""]
+        parts += [f"## Response {label}", expand_refs(responses_by_label[label].strip(), config.get("refs")), ""]
     example = {name: 4 for name in config["dimensions"]} | {"blocker": False, "notes": "one sentence"}
     parts += [
         "## Output",
@@ -252,6 +285,55 @@ def mean(values):
     return sum(values) / len(values) if values else None
 
 
+def fmt(value, spec):
+    return "" if value is None else format(value, spec)
+
+
+def latest_human_ratings(rows):
+    latest = {}
+    for row in rows:
+        latest[(row["case_id"], row["trial"])] = row
+    return list(latest.values())
+
+
+def human_section(rows, arm_names, scores, weighted):
+    ratings = latest_human_ratings(rows)
+    if not ratings:
+        return []
+    lines = [
+        "", f"## Human ranking ({len(ratings)} prompts)", "",
+        "| Arm | Mean rank | First places | Flagged to rewrite |", "| --- | ---: | ---: | ---: |",
+    ]
+    for name in arm_names:
+        ranks = [r["ranking"].index(name) + 1 for r in ratings if name in r["ranking"]]
+        firsts = sum(1 for r in ratings if r["ranking"] and r["ranking"][0] == name)
+        flagged = sum(1 for r in ratings if name in r.get("blockers", []))
+        lines.append(f"| {name} | {fmt(mean(ranks), '.2f')} | {firsts} | {flagged} |")
+    model = defaultdict(dict)
+    for s in scores:
+        model[(s["case_id"], s["trial"])][s["arm"]] = weighted(s)
+    top_hits, top_total, pair_hits, pair_total = 0, 0, 0, 0
+    for r in ratings:
+        by_arm = model.get((r["case_id"], r["trial"]))
+        if not by_arm:
+            continue
+        best = max(by_arm.values())
+        top_total += 1
+        top_hits += by_arm.get(r["ranking"][0]) == best
+        for i, better in enumerate(r["ranking"]):
+            for worse in r["ranking"][i + 1:]:
+                if by_arm.get(better) is None or by_arm.get(worse) is None or by_arm[better] == by_arm[worse]:
+                    continue
+                pair_total += 1
+                pair_hits += by_arm[better] > by_arm[worse]
+    if top_total:
+        lines += ["", f"Model judge agrees with you on the best answer in {top_hits} of {top_total} prompts, and on {pair_hits} of {pair_total} pairwise orderings (model ties skipped)."]
+    notes = [r for r in ratings if r.get("note")]
+    if notes:
+        lines += ["", "Your notes:", ""] + [f"- {r['case_id']} t{r['trial']}: {r['note']}" for r in notes]
+    return lines
+
+
 def command_report(args):
     out = Path(args.results).resolve()
     meta = json.loads((out / "meta.json").read_text())
@@ -277,7 +359,7 @@ def command_report(args):
         lines.append(
             f"| {name} | `{arm['source']}` | {mean([weighted(s) for s in arm_scores]):.2f} | "
             + " | ".join(f"{mean([s[n] for s in arm_scores]):.2f}" for n in weights)
-            + f" | {sum(s['blocker'] for s in arm_scores)} | {mean([r.get('output_tokens') for r in arm_responses]):.0f}"
+            + f" | {sum(s['blocker'] for s in arm_scores)} | {fmt(mean([r.get('output_tokens') for r in arm_responses]), '.0f')}"
             + f" | {mean([len(r['text']) for r in arm_responses]):.0f} | ${cost:.2f} |"
         )
     lines += ["", "## Weighted score per case", "", "| Case | " + " | ".join(arm_names) + " |", "| --- | " + " | ".join("---:" for _ in arm_names) + " |"]
@@ -292,6 +374,7 @@ def command_report(args):
         lines += ["", "## Blockers", ""] + [f"- {s['arm']} / {s['case_id']} t{s['trial']}: {s['notes']}" for s in blockers]
     judge_cost = sum(s.get("judge_cost_usd") or 0 for s in scores)
     lines += ["", f"Judge cost: ${judge_cost:.2f}. Differences under about 0.1 are within judge noise at 3 trials."]
+    lines += human_section(read_jsonl(out / HUMAN_SCORES), arm_names, scores, weighted)
     report = "\n".join(lines) + "\n"
     (out / "report.md").write_text(report)
     print(report)
@@ -329,7 +412,22 @@ def build_parser():
     p = sub.add_parser("report")
     p.add_argument("--results", required=True)
     p.set_defaults(handler=command_report)
+    p = sub.add_parser("rate", help="Rank the answers yourself in a local, blind web page")
+    p.add_argument("--results", required=True)
+    p.add_argument("--trial", type=int, default=1, help="which trial to rate (one is enough for a human pass)")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--no-open", action="store_true")
+    p.set_defaults(handler=command_rate)
     return parser
+
+
+def command_rate(args):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("rate", Path(__file__).with_name("rate.py"))
+    rate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rate)
+    rate.serve(Path(args.results).resolve(), args.trial, args.port, not args.no_open)
 
 
 def main(argv=None):
