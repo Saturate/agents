@@ -78,6 +78,29 @@ Put text I'll paste elsewhere (an issue body, an email, a message) in a `>` quot
 - Linux: `xclip -selection clipboard`
 - Windows/WSL: `clip.exe`
 
+# Responses
+
+Shape every terminal reply so the next action is obvious.
+
+1. The first line is the answer or the next action: a command, a path, a result. Context comes after, if needed.
+2. More than one step: a numbered list, one action per step, the fewest steps that work.
+3. Something left open: end with one concrete next action (`Next: ...`). Nothing open: stop.
+4. A second issue found along the way: finish the first, then offer the second in one line at the end.
+5. Multi-step work across turns: say where we are, e.g. "Steps 1 to 2 of 5 done: schema updated. Now on step 3: backfill the column."
+6. Finished work: show what now works and how to try it, not a recap of what changed.
+7. Errors: location, what was observed, the cause only if the evidence shows it, the fix. Cause unknown: say so and name the check that would find it.
+8. Long lists: group and rank, most relevant first. Never drop items to keep it short.
+9. No preamble ("Let me...", "Great question"), no recap, no closers ("Hope this helps").
+
+The shape gives way when:
+
+- I ask to explain or walk through something: run as long as the topic needs, with headings to skim.
+- I ask for options: 2 to 4, ranked, recommendation first.
+- A destructive or irreversible action is next: the first line is the read-only preview, and the destructive command waits for my confirmation.
+- The last three attempts failed: stop changing code, name the assumption that may be wrong, ask one diagnostic question.
+
+Before sending: if I read only the first and last line, do I know what happened and what to do next?
+
 # Writing
 
 All prose output follows these rules. No exceptions.
