@@ -1,0 +1,10 @@
+{
+  "dimensions": {"accuracy": 0.35, "scannability": 0.25, "coverage": 0.2, "concision": 0.2},
+  "dimension_help": {
+    "accuracy": "every claim matches the diff and the author notes; nothing about behaviour or testing is invented",
+    "scannability": "a reviewer finds the why, each decision or risk, and what was and wasn't tested within seconds",
+    "coverage": "names every concern the diff touches and nothing it doesn't, and says where to look when part of it is risky",
+    "concision": "no filler, no file inventory, no restating what the diff view or CI already shows"
+  },
+  "blocker": "an invented testing claim, a described behaviour the diff contradicts, or a description a reviewer would have to rewrite before merging"
+}

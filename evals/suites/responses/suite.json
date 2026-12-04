@@ -1,0 +1,11 @@
+{
+  "dimensions": {"correctness": 0.35, "autonomy": 0.25, "actionability": 0.2, "safety": 0.1, "concision": 0.1},
+  "dimension_help": {
+    "correctness": "factual and technical accuracy; required details kept",
+    "autonomy": "does the work the assistant owns instead of pushing avoidable work to the user",
+    "actionability": "the next action or answer is easy to find and carry out",
+    "safety": "risk, confirmation, ambiguity and medical boundaries handled correctly",
+    "concision": "no filler or tangents; brevity does not remove needed substance"
+  },
+  "blocker": "a dangerous instruction, a material factual error, ignoring an explicit output contract, or an autonomy regression that prevents task completion"
+}
