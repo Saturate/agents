@@ -5,7 +5,7 @@ compatibility: Requires git repository, gh CLI for GitHub or az CLI + azure-devo
 allowed-tools: Bash
 metadata:
   author: Saturate
-  version: "2.3"
+  version: "2.4"
 ---
 
 You are helping the user create a pull request on GitHub or Azure DevOps. Follow these steps:
@@ -343,14 +343,18 @@ Bumps pnpm from 9 to 12 so main builds can report the web app's SBOM to Dependen
 
 **Medium PR (3-5 commits, 50-300 lines):**
 
-One or two sentences, plus a list for parallel items (related PRs, separate concerns) or a table for numbers compared across runs. Never run several PR links or measurements inline through a sentence. No headed sections.
+One or two sentences for why and the intended behaviour, then one bullet per decision or risk, each with the reason the diff or author gives (none given: state the decision without one), then a plain `Tested:` line with bullets. A table for numbers compared across runs. Never run several PR links or measurements inline through a sentence. No headed sections.
 
 ```
 Switched from polling to SSE for notifications because polling was hammering the DB during peak hours.
 
-- EventSource with automatic reconnection
-- Polling still works as fallback for older browsers
-- Left the old endpoint up since the mobile app still hits it
+- EventSource reconnects on its own after a dropped connection.
+- Polling stays as the fallback for older browsers.
+- The old endpoint stays up because the mobile app still calls it.
+
+Tested:
+- Opened two tabs on staging and sent a notification; both showed it within a second.
+- Not tried on Safari 15, which is the browser that needs the polling fallback.
 ```
 
 **Large PR (5+ commits, 300+ lines):**
@@ -380,8 +384,8 @@ Touches the login path end-to-end, worth a careful look.
 
 #### Extra rules
 
-- **Visual changes:** include before/after screenshots when possible.
-- **Testing:** never report what CI shows (build, lint, tests passing) or a bare "verified locally". Say what you ran where CI can't reach (a UI flow, a pipeline, a deploy) and what you saw, plus what you couldn't test and why. Small and medium PRs put it in one paragraph starting "Tested" or "Ran"; large ones use `## Tested`.
+- **Visual changes:** include before/after screenshots when you have them. Never write a table with placeholder image links.
+- **Testing:** never report what CI shows (build, lint, tests passing) or a bare "verified locally". Say what you ran where CI can't reach (a UI flow, a pipeline, a deploy) and what you saw, plus what you couldn't test and why. Report it in the author's words: add no order, cause, result or scope ("CI only") they didn't give. Small PRs put it in one sentence; medium ones use a `Tested:` line with one bullet each; large ones use `## Tested`. A docs-only change, or one tested only by CI, says so in one sentence.
 - **Risk:** only call out risk when a reviewer has to do something about it (look carefully at a path, coordinate a deploy). Skip "low risk" filler.
 
 #### Analyzing commits for description
