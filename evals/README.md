@@ -20,6 +20,20 @@ An arm is `name=none`, `name=path`, or `name=path#Heading`, which takes one sect
 
 Results go to `<suite>/results/<timestamp>/`, which git ignores: `meta.json` (model, effort, CLI version, a hash of each arm's text), `responses.jsonl`, `scores.jsonl` and `report.md`.
 
+An arm can also be `name=case:<field>`, which answers every prompt with that field of the case instead of calling the model, for example the description a human actually shipped. It is graded blind with the rest.
+
+## Rate them yourself
+
+```bash
+python3 -I evals/harness.py rate --results <results dir>
+```
+
+This starts a local page on `127.0.0.1` with one screen per prompt: the task notes and the diff on the left, the answers on the right as A, B, C, rendered as markdown. Rank them best first with their letter keys, flag one you'd have to rewrite with Shift and its letter, add a note, and press Enter to save and move on. Labels are shuffled separately from the model judge's, and the browser never learns which arm wrote what. It rates trial 1 only (`--trial` picks another), since one human pass per prompt is enough.
+
+Ratings go to `human-scores.jsonl` in the results folder as you save, so you can stop and come back. `report` then adds each arm's mean rank, first places and rewrite flags, plus how often the model judge picked the same best answer and the same order for each pair. That agreement figure is how far to trust the model's scores.
+
+The server binds to 127.0.0.1, checks the Host header, and needs the token from the URL fragment it prints. The page loads marked and DOMPurify from cdnjs; the diffs and answers never leave your machine, and images in answers show as `[image]` text instead of loading.
+
 ## Defaults and why
 
 | Setting | Default | Reason |
@@ -43,3 +57,13 @@ Suites built from client code (diffs, notes, results) live outside this repo, fo
 ## Reading a report
 
 The judge is the same model that wrote the answers. Re-grading identical answers moved one arm's blocker count from 1 to 5, so differences under about 0.1 in the weighted score are noise at 3 trials. Read the per-case table and the blocker notes before trusting a small win. Output tokens and characters are reported next to the score because a shorter answer only gains a little through concision.
+
+## Lessons from the PR description runs
+
+These cost whole runs to learn; check a new suite against them before spending one.
+
+- **The notes must not contain the answer.** For three runs the author notes were the original PR description itself, so every arm rewrote it and the `original` arm was a copy of its own prompt. A rule that came first on that setup (lists with headings) came last once the notes were neutral. Give facts, not prose: a flat list under fixed headings, no more than five words copied in a row, and a check that every number, path, `!id`, URL and command survived.
+- **The notes must hold every fact an answer may use.** With condensed notes, the judge marked real facts in the human-written original (a Figma link, extra test runs) as invented, and the original drew 14 blockers.
+- **The model judge is not the person who reads the PRs.** On 15 DCC PRs it picked the same best answer as a blind human ranking 6 times and agreed on 57% of pairwise orderings. Writing the human's rating notes into the rubric raised that to 69%, measured on the same answers, so it still needs a check on new ones. Rate a run with `rate` before a format decision rests on it.
+- **Score what the reader sees.** Azure DevOps expands `!id` and `AB#id` into titles, so a short paragraph holding two references reads as a block of text. A suite's `refs.json` makes the judge and the rating page see the expanded form.
+- **Wording that leaves a slot gets it filled.** "Each with its reason" produced invented reasons, "Cause: X. Fix: Y." invented causes, "say what's missing" produced notes addressed to the author, and a required screenshot table produced placeholder image links. When an eval shows invented content, look for the instruction that asked for something the notes didn't have.
