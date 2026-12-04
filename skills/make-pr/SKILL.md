@@ -5,7 +5,7 @@ compatibility: Requires git repository, gh CLI for GitHub or az CLI + azure-devo
 allowed-tools: Bash
 metadata:
   author: Saturate
-  version: "2.4"
+  version: "2.5"
 ---
 
 You are helping the user create a pull request on GitHub or Azure DevOps. Follow these steps:
@@ -384,7 +384,7 @@ Touches the login path end-to-end, worth a careful look.
 
 #### Extra rules
 
-- **Visual changes:** include before/after screenshots when you have them. Never write a table with placeholder image links.
+- **Visual changes:** include before/after screenshots when you have them. Never write a table with placeholder image links. A UI change built from a design links the Figma frame it implements: one frame link, not node IDs per element. Ask for the link if you don't have it.
 - **Testing:** never report what CI shows (build, lint, tests passing) or a bare "verified locally". Say what you ran where CI can't reach (a UI flow, a pipeline, a deploy) and what you saw, plus what you couldn't test and why. Report it in the author's words: add no order, cause, result or scope ("CI only") they didn't give. Small PRs put it in one sentence; medium ones use a `Tested:` line with one bullet each; large ones use `## Tested`. A docs-only change, or one tested only by CI, says so in one sentence.
 - **Risk:** only call out risk when a reviewer has to do something about it (look carefully at a path, coordinate a deploy). Skip "low risk" filler.
 
