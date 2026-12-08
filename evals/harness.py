@@ -162,8 +162,11 @@ def command_run(args):
         "arms": [{"name": a["name"], "source": a["source"], "sha256": hashlib.sha256(a["instructions"].encode()).hexdigest()[:12]} for a in arms],
     }
     meta_path = out / "meta.json"
-    if meta_path.exists() and json.loads(meta_path.read_text())["arms"] != meta["arms"]:
-        raise ValueError(f"{out} holds a run with different arms; use a new --out")
+    if meta_path.exists():
+        previous = json.loads(meta_path.read_text())
+        changed = [key for key in ("suite", "model", "effort", "trials", "arms") if previous.get(key) != meta[key]]
+        if changed:
+            raise ValueError(f"{out} holds a run with a different {', '.join(changed)}; use a new --out")
     meta_path.write_text(json.dumps(meta, indent=2) + "\n")
     responses_path = out / "responses.jsonl"
     done = {(r["case_id"], r["trial"], r["arm"]) for r in read_jsonl(responses_path) if "text" in r}
@@ -219,12 +222,14 @@ def build_judge_prompt(config, case, responses_by_label):
 
 def parse_verdicts(text, labels, dimensions):
     body = text.strip()
-    if body.startswith("```"):
-        body = body.split("\n", 1)[1].rsplit("```", 1)[0]
-    verdicts = json.loads(body[body.index("{"): body.rindex("}") + 1])
+    verdicts, _ = json.JSONDecoder().raw_decode(body[body.index("{"):])
+    if not isinstance(verdicts, dict):
+        raise ValueError("verdicts must be an object")
     parsed = {}
     for label in labels:
         verdict = verdicts[label]
+        if not isinstance(verdict, dict):
+            raise ValueError(f"label {label}: verdict must be an object")
         scores = {}
         for name in dimensions:
             value = verdict[name]
@@ -318,15 +323,16 @@ def human_section(rows, arm_names, scores, weighted):
         if not by_arm:
             continue
         best = max(by_arm.values())
-        top_total += 1
-        top_hits += by_arm.get(r["ranking"][0]) == best
+        if list(by_arm.values()).count(best) == 1:
+            top_total += 1
+            top_hits += by_arm.get(r["ranking"][0]) == best
         for i, better in enumerate(r["ranking"]):
             for worse in r["ranking"][i + 1:]:
                 if by_arm.get(better) is None or by_arm.get(worse) is None or by_arm[better] == by_arm[worse]:
                     continue
                 pair_total += 1
                 pair_hits += by_arm[better] > by_arm[worse]
-    if top_total:
+    if top_total or pair_total:
         lines += ["", f"Model judge agrees with you on the best answer in {top_hits} of {top_total} prompts, and on {pair_hits} of {pair_total} pairwise orderings (model ties skipped)."]
     notes = [r for r in ratings if r.get("note")]
     if notes:

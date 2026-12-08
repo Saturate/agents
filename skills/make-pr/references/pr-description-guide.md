@@ -185,9 +185,13 @@ Tested:
 ```markdown
 Fix double-charge on rapid checkout clicks
 
-Orders were sometimes charging twice when users double-clicked the button. The button now disables while processing, and Stripe gets an idempotency key as a second guard.
+Orders were sometimes charging twice when users double-clicked the button. Checkout now charges once per order.
 
-Tested by double-clicking checkout in Stripe test mode; one charge went through.
+- The button disables while processing.
+- Stripe gets an idempotency key as a second guard, since a slow re-render can let a second click through before the button disables.
+
+Tested:
+- Double-clicked checkout in Stripe test mode; one charge went through.
 ```
 
 ### Large: refactor

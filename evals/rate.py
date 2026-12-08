@@ -112,13 +112,21 @@ def serve(out, trial, port, open_browser):
                 self.send_error(404)
 
         def do_POST(self):
-            if self.path != "/api/rate" or not self.allowed(need_token=True):
+            if self.path != "/api/rate":
+                self.send_error(404)
+                return
+            if not self.allowed(need_token=True):
                 return
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 <= length <= 1_000_000:
+                    raise ValueError("bad Content-Length")
+                body = json.loads(self.rfile.read(length))
                 mapping = label_maps[body["id"]]
                 ranking, blockers = body["ranking"], body.get("blockers", [])
-                if sorted(ranking) != sorted(mapping) or not set(blockers) <= set(mapping):
+                if not isinstance(ranking, list) or not isinstance(blockers, list):
+                    raise ValueError("ranking and blockers must be lists")
+                if sorted(ranking) != sorted(mapping) or len(set(blockers)) != len(blockers) or not set(blockers) <= set(mapping):
                     raise ValueError("ranking must list every answer once")
                 case_id, trial_text = body["id"].rsplit(":", 1)
                 row = {
