@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind rating</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6676; --line: #dde1e8;
+  --accent: #2f5bd3; --accent-text: #ffffff; --add-bg: #e7f6ea; --add-text: #1d5e2c;
+  --del-bg: #fbe9e9; --del-text: #8a1f1f; --hunk: #6b4fbb; --warn-bg: #fff3d6; --warn-line: #d69a00;
+  --code-bg: #f0f2f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1a1e26; --text: #e4e7ed; --muted: #9aa3b2; --line: #2c323d;
+    --accent: #6f93ff; --accent-text: #0d1117; --add-bg: #13301c; --add-text: #8fdca2;
+    --del-bg: #3a1717; --del-text: #f2a3a3; --hunk: #b49cff; --warn-bg: #3a2e0c; --warn-line: #d69a00;
+    --code-bg: #232833;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 15px; margin: 0; }
+header .case { color: var(--muted); font-family: ui-monospace, monospace; }
+header .spacer { flex: 1; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:disabled { opacity: .45; cursor: default; }
+main { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 16px; padding: 16px; padding-bottom: 96px; }
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+section.task { min-width: 0; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.context { white-space: pre-wrap; font-size: 13px; }
+details > summary { cursor: pointer; color: var(--muted); }
+.diff { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; }
+.diff details { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
+.diff summary { padding: 4px 8px; background: var(--code-bg); color: var(--text); }
+.diff pre { margin: 0; }
+.diff .ln { display: block; padding: 0 8px; white-space: pre; }
+.diff .add { background: var(--add-bg); color: var(--add-text); }
+.diff .del { background: var(--del-bg); color: var(--del-text); }
+.diff .hunk { color: var(--hunk); }
+.answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; align-content: start; min-width: 0; }
+.card { background: var(--panel); border: 2px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-width: 0; }
+.card.ranked { border-color: var(--accent); }
+.card.blocked { background: var(--warn-bg); border-color: var(--warn-line); }
+.card .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.card .label { font-weight: 700; font-size: 16px; width: 24px; }
+.card .badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--accent); color: var(--accent-text); }
+.card .top .spacer { flex: 1; }
+.card .body { padding: 4px 14px 12px; overflow-wrap: anywhere; }
+.card .body pre, .card .body code { background: var(--code-bg); border-radius: 4px; }
+.card .body pre { padding: 8px; overflow-x: auto; }
+.card .body code { padding: 0 3px; }
+.card .body table { border-collapse: collapse; }
+.card .body td, .card .body th { border: 1px solid var(--line); padding: 2px 6px; }
+.card .meta { color: var(--muted); font-size: 12px; padding: 0 14px 8px; }
+footer { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+footer .order { font-weight: 600; min-width: 220px; }
+footer input { flex: 1; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+.keys { color: var(--muted); font-size: 12px; }
+.status { color: var(--muted); font-size: 12px; }
+.error { color: var(--del-text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Blind rating</h1>
+  <span class="case" id="case"></span>
+  <span class="spacer"></span>
+  <span class="keys">A–D rank in order · Shift+letter flags rewrite · Backspace undo · Enter save · ←/→ move</span>
+  <span id="progress"></span>
+  <button id="prev">←</button>
+  <button id="next">→</button>
+</header>
+<main>
+  <section class="task">
+    <div class="box"><div class="context" id="context"></div></div>
+    <div class="box"><details id="criteria-box"><summary>What the model judge checks</summary><ul id="criteria"></ul></details></div>
+    <div class="box diff" id="diff"></div>
+  </section>
+  <section class="answers" id="answers"></section>
+</main>
+<footer>
+  <span class="order" id="order">Rank the answers, best first</span>
+  <input id="note" placeholder="Note (optional): why the winner won, what you'd fix">
+  <span class="status" id="status"></span>
+  <button class="primary" id="save" disabled>Save &amp; next</button>
+</footer>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+const ordinals = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
+const state = { groups: [], rated: {}, index: 0, ranking: [], blockers: new Set() };
+const el = (id) => document.getElementById(id);
+
+function api(path, body) {
+  return fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-Token": token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  }).then(async (r) => { if (!r.ok) throw new Error(`${r.status} ${await r.text()}`); return r.json(); });
+}
+
+function renderMarkdown(text) {
+  const safe = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt) => `[image${alt ? ": " + alt : ""}]`);
+  if (window.marked && window.DOMPurify) {
+    return DOMPurify.sanitize(marked.parse(safe), { FORBID_TAGS: ["img", "style"], FORBID_ATTR: ["style"] });
+  }
+  const pre = document.createElement("pre");
+  pre.textContent = safe;
+  return pre.outerHTML;
+}
+
+function renderDiff(diff) {
+  const root = el("diff");
+  root.replaceChildren();
+  if (!diff) { root.textContent = "No diff in this prompt."; return; }
+  const files = [];
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git") || !files.length) files.push({ name: line.replace(/^diff --git a\/(\S+).*$/, "$1"), lines: [] });
+    else files[files.length - 1].lines.push(line);
+  }
+  for (const file of files) {
+    const details = document.createElement("details");
+    const shown = file.lines.filter((l) => !/^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) )/.test(l));
+    details.open = shown.length <= 300;
+    const summary = document.createElement("summary");
+    const adds = shown.filter((l) => l.startsWith("+")).length;
+    const dels = shown.filter((l) => l.startsWith("-")).length;
+    summary.textContent = `${file.name}  +${adds} −${dels}`;
+    const pre = document.createElement("pre");
+    for (const line of shown) {
+      const span = document.createElement("span");
+      span.className = "ln" + (line.startsWith("+") ? " add" : line.startsWith("-") ? " del" : line.startsWith("@@") ? " hunk" : "");
+      span.textContent = line || " ";
+      pre.appendChild(span);
+    }
+    details.append(summary, pre);
+    root.appendChild(details);
+  }
+}
+
+function show(index) {
+  state.index = Math.max(0, Math.min(index, state.groups.length - 1));
+  const g = state.groups[state.index];
+  const prior = state.rated[g.id];
+  state.ranking = prior ? [...prior.ranking] : [];
+  state.blockers = new Set(prior ? prior.blockers : []);
+  el("note").value = prior ? prior.note : "";
+  el("case").textContent = `prompt ${state.index + 1} of ${state.groups.length}`;
+  el("context").textContent = g.context;
+  el("criteria").replaceChildren(...g.criteria.map((c) => { const li = document.createElement("li"); li.textContent = c; return li; }));
+  renderDiff(g.diff);
+  el("answers").replaceChildren(...g.answers.map((a) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.dataset.label = a.label;
+    card.innerHTML = `<div class="top"><span class="label"></span><span class="badge" hidden></span><span class="spacer"></span>
+      <label><input type="checkbox" class="blk"> needs rewrite</label><button class="rank">Rank</button></div>
+      <div class="body"></div><div class="meta"></div>`;
+    card.querySelector(".label").textContent = a.label;
+    card.querySelector(".body").innerHTML = renderMarkdown(a.text);
+    card.querySelector(".meta").textContent = `${a.text.length} characters`;
+    card.querySelector(".rank").onclick = () => toggleRank(a.label);
+    card.querySelector(".blk").onchange = () => toggleBlocker(a.label);
+    return card;
+  }));
+  window.scrollTo(0, 0);
+  refresh();
+}
+
+function toggleRank(label) {
+  const at = state.ranking.indexOf(label);
+  if (at >= 0) state.ranking.splice(at, 1); else state.ranking.push(label);
+  refresh();
+}
+
+function toggleBlocker(label) {
+  if (state.blockers.has(label)) state.blockers.delete(label); else state.blockers.add(label);
+  refresh();
+}
+
+function refresh() {
+  const g = state.groups[state.index];
+  for (const card of document.querySelectorAll(".card")) {
+    const label = card.dataset.label;
+    const at = state.ranking.indexOf(label);
+    const badge = card.querySelector(".badge");
+    badge.hidden = at < 0;
+    badge.textContent = at >= 0 ? ordinals[at] : "";
+    card.classList.toggle("ranked", at >= 0);
+    card.classList.toggle("blocked", state.blockers.has(label));
+    card.querySelector(".blk").checked = state.blockers.has(label);
+    card.querySelector(".rank").textContent = at >= 0 ? "Unrank" : "Rank";
+  }
+  const complete = state.ranking.length === g.answers.length;
+  el("order").textContent = state.ranking.length ? state.ranking.map((l, i) => `${ordinals[i]} ${l}`).join(" · ") : "Rank the answers, best first";
+  el("save").disabled = !complete;
+  const done = state.groups.filter((x) => state.rated[x.id]).length;
+  el("progress").textContent = `${done} / ${state.groups.length} rated`;
+  el("prev").disabled = state.index === 0;
+  el("next").disabled = state.index === state.groups.length - 1;
+}
+
+async function save() {
+  const g = state.groups[state.index];
+  if (state.ranking.length !== g.answers.length) return;
+  const body = { id: g.id, ranking: state.ranking, blockers: [...state.blockers], note: el("note").value.trim() };
+  el("status").textContent = "saving…";
+  try {
+    await api("/api/rate", body);
+    state.rated[g.id] = { ranking: [...body.ranking], blockers: body.blockers, note: body.note };
+    el("status").textContent = "saved";
+    const next = state.groups.findIndex((x, i) => i > state.index && !state.rated[x.id]);
+    const anyLeft = state.groups.findIndex((x) => !state.rated[x.id]);
+    if (next >= 0) show(next); else if (anyLeft >= 0) show(anyLeft); else { refresh(); el("status").textContent = "All rated. Stop the server and run report."; }
+  } catch (error) {
+    el("status").innerHTML = "";
+    const span = document.createElement("span");
+    span.className = "error";
+    span.textContent = `Save failed: ${error.message}`;
+    el("status").appendChild(span);
+  }
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.target === el("note")) {
+    if (event.key === "Enter") { event.preventDefault(); save(); }
+    if (event.key === "Escape") el("note").blur();
+    return;
+  }
+  const g = state.groups[state.index];
+  if (!g || event.metaKey || event.ctrlKey || event.altKey) return;
+  const label = event.key.toUpperCase();
+  if (g.answers.some((a) => a.label === label)) {
+    event.preventDefault();
+    if (event.shiftKey) toggleBlocker(label); else toggleRank(label);
+  } else if (event.key === "Backspace") { event.preventDefault(); state.ranking.pop(); refresh(); }
+  else if (event.key === "Enter") { event.preventDefault(); save(); }
+  else if (event.key === "ArrowLeft") show(state.index - 1);
+  else if (event.key === "ArrowRight") show(state.index + 1);
+  else if (event.key === "n") { event.preventDefault(); el("note").focus(); }
+});
+el("prev").onclick = () => show(state.index - 1);
+el("next").onclick = () => show(state.index + 1);
+el("save").onclick = save;
+
+api("/api/groups").then((data) => {
+  state.groups = data.groups;
+  state.rated = data.rated;
+  const first = state.groups.findIndex((g) => !state.rated[g.id]);
+  show(first >= 0 ? first : 0);
+}).catch((error) => {
+  document.body.textContent = `Could not load: ${error.message}. Open the exact URL the rate command printed, including #t=…`;
+});
+</script>
+</body>
+</html>

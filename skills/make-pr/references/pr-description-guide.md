@@ -169,11 +169,15 @@ Bump Node to 20 LTS
 ```markdown
 Add email verification for new signups
 
-We were getting a lot of fake accounts, so now new users need to verify their email before they can post. Went with a simple token-in-URL approach rather than magic links since we don't have email rendering set up yet.
+We were getting a lot of fake accounts, so new users now verify their email before they can post.
 
-- Verification flow runs after signup, before user can access dashboard
-- Tokens expire after 24 hours to keep the table clean
-- Existing users are grandfathered in as verified
+- A token in the URL rather than a magic link, since we don't have email rendering set up yet.
+- Tokens expire after 24 hours to keep the table clean.
+- Existing users are grandfathered in as verified.
+
+Tested:
+- Signed up on staging and clicked the link; the dashboard opened after verifying.
+- Didn't check an expired token by hand; the expiry is covered by the unit test only.
 ```
 
 ### Medium: bug fix
@@ -181,7 +185,13 @@ We were getting a lot of fake accounts, so now new users need to verify their em
 ```markdown
 Fix double-charge on rapid checkout clicks
 
-Orders were sometimes charging twice when users double-clicked the button. Added a processing state to disable the button, plus idempotency keys on the Stripe side just to be safe.
+Orders were sometimes charging twice when users double-clicked the button. Checkout now charges once per order.
+
+- The button disables while processing.
+- Stripe gets an idempotency key as a second guard, since a slow re-render can let a second click through before the button disables.
+
+Tested:
+- Double-clicked checkout in Stripe test mode; one charge went through.
 ```
 
 ### Large: refactor
@@ -275,7 +285,7 @@ For security PRs, explain the exploit chain so reviewers understand the actual r
 - **Implementation details:** Unless they're surprising or clever
 - **History/conversation:** "We discussed this", "As mentioned before"
 - **Obvious observations:** "Added tests", "Fixed bug"
-- **Testing claims:** "Builds pass", "Tested locally", "Verified the container returns 200". Testing is standard procedure, not something to claim in a PR
+- **Testing that CI shows or that says nothing:** "Builds pass", "Tested locally". Report what you ran where CI can't reach and what you saw, in your own words, plus what you didn't test and why
 - **Platitudes:** "Improves maintainability", "Follows best practices"
 
 ## Length Guidelines
@@ -283,7 +293,7 @@ For security PRs, explain the exploit chain so reviewers understand the actual r
 Scale to match the PR. See the [Examples](#examples) section for what each size looks like.
 
 - **Small** (1-2 commits, <50 lines): a sentence or two, no sections
-- **Medium** (3-5 commits, 50-300 lines): short intro + bullets if needed
+- **Medium** (3-5 commits, 50-300 lines): one or two sentences, one bullet per decision or risk, then a `Tested:` line with bullets
 - **Large** (5+ commits, 300+ lines): still lead with 1-2 sentences; add context and `## Changes` only when they earn it
 
 If you need more than 3-4 paragraphs, the PR should probably be split.
@@ -312,7 +322,7 @@ If you need more than 3-4 paragraphs, the PR should probably be split.
 | Tone | "Split the service because it was getting messy" | "Refactored service to enhance modularity" |
 | Focus | "Chose Redis over in-memory to support horizontal scaling" | "Implemented Redis caching solution" |
 | Details | "Left old endpoint for marketing emails expiring next week" | "Maintained backward compatibility" |
-| Testing | (leave it out) | "Tested extensively", "Builds and image pass locally" |
+| Testing | "Double-clicked checkout in Stripe test mode; one charge" | "Tested extensively", "Builds and image pass locally" |
 | Length | 1-2 sentences for most PRs | Multi-paragraph write-ups for a version bump |
 
 Remember: You're explaining your work to another engineer. Be clear, be humble, explain your reasoning. Skip the fluff.

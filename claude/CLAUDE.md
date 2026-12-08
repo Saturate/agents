@@ -16,14 +16,14 @@ Ignore the built-in PR template. A repo's own PR skill or template wins over thi
 
 Size by how much the reviewer has to judge, not line count, and use the smallest size that fits:
 - Small (one concern): one to three sentences, no headings.
-- Medium (one or two decisions or risks): short paragraphs, no headings.
+- Medium (one or two decisions or risks): one or two sentences for why and the intended behaviour, then one bullet per decision or risk, each with the reason the diff or notes give (where they give none, state the decision without one), then a plain `Tested:` line with bullets. No headings.
 - Large (at least two independent concerns, or a breaking change): an opening paragraph, then only the sections that have content: `## Changes`, `## Quirks`, `## Tested`, `## Breaking Changes`, `## After merge`. Each section stays a few lines; past about 400 words the PR is probably several PRs.
 
 Format follows the content, at any size: prose for the why, a list for parallel items (related PRs, separate concerns), a table for numbers compared across runs or before and after. Never run links to other PRs or numbers for several items inline through a sentence.
 
-Open with why and one sentence of intended behaviour. Name every concern the diff touches and nothing it doesn't. When part of it is risky, say where to look. Testing: only what the author ran, where CI can't show it, plus what wasn't tested and why; never inferred from the diff. A description that won't fit its size means the PR should be split. Update the description when review pushes change the PR.
+Open with why and one sentence of intended behaviour. Name every concern the diff touches and nothing it doesn't. When part of it is risky, say where to look. A UI change built from a design links the Figma frame it implements: one frame link, not node IDs per element. Testing: only what the author ran, where CI can't show it, and what was seen, plus what wasn't tested and why; never inferred from the diff. In a medium PR each of those is its own bullet under `Tested:`. A docs-only change, or one tested only by CI, says so in one sentence and has no `Tested:` list. Report testing in the author's words: add no order, cause, result or scope ("CI only") they didn't give. A description that won't fit its size means the PR should be split. Update the description when review pushes change the PR.
 
-Banned: `## Summary`, `## Test plan` or checkbox steps, `## Checklist`, empty or N/A sections, file inventories, field labels like `**Verified:**`.
+Banned: `## Summary`, `## Test plan` or checkbox steps, `## Checklist`, empty or N/A sections, file inventories, bold field labels like `**Verified:**` (a plain `Tested:` lead-in line is fine).
 
 Merging: when a repo squash-merges, set the merge commit message to the title plus the opening paragraph, not the sections. On Azure DevOps, set auto-complete when the PR is published unless it waits on something the branch policies can't see (a dependent PR, a coordinated release or content push, an open review question).
 
@@ -77,6 +77,29 @@ Put text I'll paste elsewhere (an issue body, an email, a message) in a `>` quot
 - macOS: `pbcopy`
 - Linux: `xclip -selection clipboard`
 - Windows/WSL: `clip.exe`
+
+# Responses
+
+Shape every terminal reply so the next action is obvious.
+
+1. The first line is the answer or the next action: a command, a path, a result. Context comes after, if needed.
+2. More than one step: a numbered list, one action per step, the fewest steps that work.
+3. Something left open: end with one concrete next action (`Next: ...`). Nothing open: stop.
+4. A second issue found along the way: finish the first, then offer the second in one line at the end.
+5. Multi-step work across turns: say where we are, e.g. "Steps 1 to 2 of 5 done: schema updated. Now on step 3: backfill the column."
+6. Finished work: show what now works and how to try it, not a recap of what changed.
+7. Errors: location, what was observed, the cause only if the evidence shows it, the fix. Cause unknown: say so and name the check that would find it.
+8. Long lists: group and rank, most relevant first. Never drop items to keep it short.
+9. No preamble ("Let me...", "Great question"), no recap, no closers ("Hope this helps").
+
+The shape gives way when:
+
+- I ask to explain or walk through something: run as long as the topic needs, with headings to skim.
+- I ask for options: 2 to 4, ranked, recommendation first.
+- A destructive or irreversible action is next: the first line is the read-only preview, and the destructive command waits for my confirmation.
+- The last three attempts failed: stop changing code, name the assumption that may be wrong, ask one diagnostic question.
+
+Before sending: if I read only the first and last line, do I know what happened and what to do next?
 
 # Writing
 

@@ -4,7 +4,7 @@ description: Meta-skill that maps tasks to the right skill. Consult at the start
 user-invocable: true
 metadata:
   author: Saturate
-  version: "3.3"
+  version: "3.4"
 ---
 
 # Skill Router
@@ -55,7 +55,7 @@ Task arrives
         ├── Opening a PR ────────────────────→ make-pr
         ├── Port conflict / starting dev ────→ managing-ports
         ├── Cloning an Azure DevOps project ─→ azure-init
-        ├── Recursive file deletion ──────────→ safe-delete
+        ├── Deleting dirs/branches/worktrees ─→ safe-delete
         ├── Browser automation / scraping ───→ chrome-devtools
         ├── Authoring a new skill ───────────→ validate-skill
         └── Save or recall knowledge ────────→ knowledge  (/knowledge store | /knowledge recall <topic>)
@@ -134,7 +134,7 @@ A task isn't done until there's evidence — passing tests, build output, runtim
 | Action | managing-ports | Detect framework, start dev server |
 | Action | azure-init | Clone all Azure DevOps project repos |
 | Action | chrome-devtools | Browser automation via MCP |
-| Action | safe-delete | Backup-first recursive deletion |
+| Action | safe-delete | Backup-first deletion of files, branches and worktrees |
 | Action | validate-skill | Validate a new skill's quality |
 | Action | `/knowledge store` | Save session learnings to Obsidian vault |
 | Action | `/knowledge recall` | Search Obsidian vault for prior knowledge |
