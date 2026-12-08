@@ -36,7 +36,7 @@ for pattern in "${dangerous_patterns[@]}"; do
       exit 0  # Already safe
     fi
 
-    cat <<'EOF'
+    cat <<'EOF' >&2
 BLOCKED: This command kills ALL processes on a port, including browsers.
 
 `lsof -ti :PORT` returns PIDs for every connection — Firefox with an open
