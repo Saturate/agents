@@ -216,8 +216,7 @@
     "deny": [
       "Bash(git reset --hard:*)",
       "Bash(git clean -f:*)",
-      "Bash(git push --force:*)",
-      "Bash(git branch -D:*)"
+      "Bash(git push --force:*)"
     ],
     "ask": [
       "Bash(rm -rf:*)"
@@ -274,5 +273,6 @@
   "skipDangerousModePermissionPrompt": true,
   "switchModelsOnFlag": false,
   "remoteControlAtStartup": true,
-  "agentPushNotifEnabled": true
+  "agentPushNotifEnabled": true,
+  "tui": "fullscreen"
 }
