@@ -127,11 +127,13 @@ def call_claude(prompt, model, effort, max_usd):
         payload, _ = json.JSONDecoder().raw_decode(completed.stdout.lstrip())
     except json.JSONDecodeError:
         return {"error": (completed.stderr or completed.stdout).strip()[:500] or f"exit {completed.returncode}"}
+    if not isinstance(payload, dict):
+        return {"error": f"unexpected output: {completed.stdout.strip()[:200]}"}
     if payload.get("is_error"):
         return {"error": str(payload.get("result") or payload.get("subtype"))[:500]}
     usage = payload.get("usage") or {}
     return {
-        "text": payload.get("result", ""),
+        "text": payload.get("result") or "",
         "cost_usd": payload.get("total_cost_usd"),
         "output_tokens": usage.get("output_tokens"),
     }
@@ -253,6 +255,15 @@ def command_judge(args):
         if "text" in row:
             groups[(row["case_id"], row["trial"])][row["arm"]] = row["text"]
     scores_path = out / "scores.jsonl"
+    judge_meta = {"model": args.model, "effort": args.effort}
+    judge_meta_path = out / "judge.json"
+    if judge_meta_path.exists():
+        previous = json.loads(judge_meta_path.read_text())
+        if previous != judge_meta:
+            raise ValueError(f"{out} was judged with {previous}; judge with the same model and effort, or move scores.jsonl and judge.json aside")
+    elif scores_path.exists():
+        raise ValueError(f"{scores_path} has no judge.json recording its judge; move it aside to judge again")
+    judge_meta_path.write_text(json.dumps(judge_meta) + "\n")
     judged = {(r["case_id"], r["trial"]) for r in read_jsonl(scores_path)}
     complete = [key for key, by_arm in groups.items() if set(arm_names) <= set(by_arm) and key not in judged]
     incomplete = [key for key, by_arm in groups.items() if not set(arm_names) <= set(by_arm)]
@@ -348,10 +359,13 @@ def command_report(args):
     arm_names = [arm["name"] for arm in meta["arms"]]
     responses = [r for r in read_jsonl(out / "responses.jsonl") if "text" in r]
     scores = read_jsonl(out / "scores.jsonl")
-    weighted = lambda row: sum(row[name] * weight for name, weight in weights.items())
+    weighted = lambda row: round(sum(row[name] * weight for name, weight in weights.items()), 9)
+    judge_meta_path = out / "judge.json"
+    judge = json.loads(judge_meta_path.read_text()) if judge_meta_path.exists() else None
     lines = [
         f"# Eval report: {meta['suite']}", "",
-        f"Model `{meta['model']}`, effort `{meta['effort']}`, {meta['trials']} trials, {meta['cli']}.", "",
+        f"Model `{meta['model']}`, effort `{meta['effort']}`, {meta['trials']} trials, {meta['cli']}."
+        + (f" Judge `{judge['model']}`, effort `{judge['effort']}`." if judge else " Judge not recorded."), "",
         "| Arm | Source | Weighted | " + " | ".join(n.capitalize() for n in weights) + " | Blockers | Output tokens | Chars | Cost |",
         "| --- | --- | ---: | " + " | ".join("---:" for _ in weights) + " | ---: | ---: | ---: | ---: |",
     ]
