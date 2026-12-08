@@ -145,9 +145,11 @@ cp -r "$BACKUP_DIR/<path>" <path>
 
 ### Branch: is every commit somewhere else?
 
-Check each branch in this order and stop at the first that holds:
+Fetch first: a remote-tracking ref for a branch deleted on the server still lists its commits until a prune. Then check each branch in this order and stop at the first that holds:
 
 ```bash
+git fetch --prune origin
+git remote set-head origin --auto >/dev/null
 BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||')
 git log --oneline "origin/$BASE..<branch>"                 # empty: merged normally
 git branch -r --contains <branch>                          # listed: the remote still has it
@@ -163,10 +165,10 @@ When none holds, the branch has commits that exist nowhere else. Show them (`git
 ### Worktree: what does `--force` throw away?
 
 ```bash
-git -C <worktree> status --porcelain --untracked-files=all
+git -C <worktree> status --porcelain --untracked-files=all --ignored
 ```
 
-Classify each line with the Step 0 table and back up what needs it: `git -C <worktree> stash push --include-untracked -- <paths>` keeps it in the shared stash, readable from the main checkout. Stop servers whose working directory is inside the worktree (`lsof -a -d cwd -p <pid>`) before removing it.
+Ignored files (`!!` lines) count: removing a worktree deletes them even without `--force`, and `.env` or local config is usually among them. Classify each line with the Step 0 table and back up what needs it: `git -C <worktree> stash push --all -- <paths>` keeps untracked and ignored files in the shared stash, readable from the main checkout. Stop servers running inside the worktree (`lsof -d cwd | rg "<worktree>"`) before removing it.
 
 ### Delete
 
@@ -178,7 +180,7 @@ git worktree remove --force <worktree>
 git branch -D <branch>
 ```
 
-Report each deleted branch with its tip. `git branch <branch> <sha>` restores one until garbage collection prunes the commit, two weeks by default.
+Report each deleted branch with its tip; that SHA is the only way back. `git branch <branch> <sha>` restores one until the next garbage collection, which can run on its own (`gc --auto`) and prunes already-packed commits straight away.
 
 ## Anti-Patterns
 

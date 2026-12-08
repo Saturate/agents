@@ -58,10 +58,13 @@ const PREFIXES = [
   /^(?:\d*|&)[<>]+&?[ \t]*[^\s<>&]*(?=[<>&]|\s)\s*/,
   // A case-insensitive filesystem (macOS) runs `ENV` and `NOHUP` too.
   /^(?:sudo|command|exec|time|nohup|env)\s+/i,
+  // `... | xargs git branch -D` runs git once per batch of input lines.
+  /^xargs(?:\s+(?:-[0rtpxo]+|-[ILnPsdEaRS]\s*\S+|--[a-z-]+(?:=\S+)?))*\s+/,
 ]
 
 // `git -C ../repo commit` is still a commit.
-const GIT_GLOBAL_OPTIONS = /^git(?:\s+(?:-C\s+\S+|-c\s+\S+|--no-pager|--git-dir=\S+|--work-tree=\S+))+(?=\s)/i
+const GIT_GLOBAL_OPTIONS =
+  /^git(?:\s+(?:-C\s+\S+|-c\s+\S+|-p|-P|--paginate|--no-pager|--bare|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--(?:git-dir|work-tree|namespace)(?:=|\s+)\S+))+(?=\s)/i
 
 function stripPrefixes(segment: string): string {
   let out = segment.trim()
