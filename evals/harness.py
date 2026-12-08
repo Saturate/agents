@@ -131,9 +131,11 @@ def call_claude(prompt, model, effort, max_usd):
         return {"error": f"unexpected output: {completed.stdout.strip()[:200]}"}
     if payload.get("is_error"):
         return {"error": str(payload.get("result") or payload.get("subtype"))[:500]}
+    if not isinstance(payload.get("result"), str):
+        return {"error": f"no text result: {str(payload)[:200]}"}
     usage = payload.get("usage") or {}
     return {
-        "text": payload.get("result") or "",
+        "text": payload["result"],
         "cost_usd": payload.get("total_cost_usd"),
         "output_tokens": usage.get("output_tokens"),
     }

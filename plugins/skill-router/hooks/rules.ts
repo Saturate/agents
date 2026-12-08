@@ -59,14 +59,17 @@ const PREFIXES = [
   // A case-insensitive filesystem (macOS) runs `ENV` and `NOHUP` too.
   /^(?:sudo|command|exec|time|nohup|env)\s+/i,
   // `... | xargs git branch -D` runs git once per batch of input lines.
-  /^[xX][aA][rR][gG][sS](?:\s+(?:-[0rtpxo]*[ILnPsdEaRSJ]\s*\S+|-[0rtpxo]+|--(?:arg-file|delimiter|eof|max-lines|max-args|max-procs|max-chars|process-slot-var)(?:=|\s+)\S+|--[a-z-]+(?:=\S+)?))*\s+/,
+  // -i, -l, -e and their long forms take an optional value only after `=`
+  // or attached, so a following word is the command.
+  /^[xX][aA][rR][gG][sS](?:\s+(?:-[0rtpxo]*[ILnPsdEaRSJ]\s*\S+|-[0rtpxo]*[iel]\S*|-[0rtpxo]+|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)(?:=|\s+)\S+|--[a-z-]+(?:=\S+)?|--(?=\s)))*\s+/,
 ]
 
 // `git -C ../repo commit` is still a commit.
 // Any long option before the subcommand is a global one; only these take
-// their value as the next word.
+// their value as the next word. `git --help commit` counts as a commit,
+// which only costs a refusal.
 const GIT_GLOBAL_OPTIONS =
-  /^git(?:\s+(?:-[Cc]\s+\S+|-[pP]|--(?:git-dir|work-tree|namespace|attr-source|super-prefix)\s+\S+|--[a-z][a-z-]*(?:=\S+)?))+(?=\s)/i
+  /^git(?:\s+(?:-[Cc]\s+\S+|-[pP]|--(?:git-dir|work-tree|namespace|attr-source|super-prefix|config-env)\s+\S+|--[a-z][a-z-]*(?:=\S+)?))+(?=\s)/i
 
 function stripPrefixes(segment: string): string {
   let out = segment.trim()
