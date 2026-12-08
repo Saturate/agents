@@ -59,12 +59,14 @@ const PREFIXES = [
   // A case-insensitive filesystem (macOS) runs `ENV` and `NOHUP` too.
   /^(?:sudo|command|exec|time|nohup|env)\s+/i,
   // `... | xargs git branch -D` runs git once per batch of input lines.
-  /^xargs(?:\s+(?:-[0rtpxo]+|-[ILnPsdEaRS]\s*\S+|--[a-z-]+(?:=\S+)?))*\s+/,
+  /^[xX][aA][rR][gG][sS](?:\s+(?:-[0rtpxo]*[ILnPsdEaRSJ]\s*\S+|-[0rtpxo]+|--(?:arg-file|delimiter|eof|max-lines|max-args|max-procs|max-chars|process-slot-var)(?:=|\s+)\S+|--[a-z-]+(?:=\S+)?))*\s+/,
 ]
 
 // `git -C ../repo commit` is still a commit.
+// Any long option before the subcommand is a global one; only these take
+// their value as the next word.
 const GIT_GLOBAL_OPTIONS =
-  /^git(?:\s+(?:-C\s+\S+|-c\s+\S+|-p|-P|--paginate|--no-pager|--bare|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--(?:git-dir|work-tree|namespace)(?:=|\s+)\S+))+(?=\s)/i
+  /^git(?:\s+(?:-[Cc]\s+\S+|-[pP]|--(?:git-dir|work-tree|namespace|attr-source|super-prefix)\s+\S+|--[a-z][a-z-]*(?:=\S+)?))+(?=\s)/i
 
 function stripPrefixes(segment: string): string {
   let out = segment.trim()

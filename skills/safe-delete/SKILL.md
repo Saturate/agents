@@ -165,10 +165,11 @@ When none holds, the branch has commits that exist nowhere else. Show them (`git
 ### Worktree: what does `--force` throw away?
 
 ```bash
-git -C <worktree> status --porcelain --untracked-files=all --ignored
+git -C <worktree> status --porcelain --untracked-files=all
+git -C <worktree> status --porcelain --ignored | rg '^!!'
 ```
 
-Ignored files (`!!` lines) count: removing a worktree deletes them even without `--force`, and `.env` or local config is usually among them. Classify each line with the Step 0 table and back up what needs it: `git -C <worktree> stash push --all -- <paths>` keeps untracked and ignored files in the shared stash, readable from the main checkout. Stop servers running inside the worktree (`lsof -d cwd | rg "<worktree>"`) before removing it.
+The second call lists ignored entries by folder (`!! node_modules/`), and they count: removing a worktree deletes them even without `--force`, and `.env` or local config is usually among them. Classify each line with the Step 0 table and back up what needs it: `git -C <worktree> stash push --all -- <paths>` keeps untracked and ignored files in the shared stash, readable from the main checkout. Stop servers running inside the worktree (`lsof -d cwd | rg "<worktree>"`) before removing it.
 
 ### Delete
 
