@@ -41,7 +41,7 @@ flowchart TB
         G14["draft-first\n^mcp__.+__(repo_pull_request_thread_writ"]
     end
 
-    subgraph blocks["Block Rules · 10 rules"]
+    subgraph blocks["Block Rules · 14 rules"]
         B1["/evaluating-dependencies\n^\s(npm|pnpm|yarn|bun)\s+(install|add|i)"]
         B2["/evaluating-dependencies\n^\scargo\s+add\s+[^-[:space:]]"]
         B3["/evaluating-dependencies\n^\s(pip|pip3|uv)\s+(install|add)\s+[^-[:"]
@@ -52,6 +52,10 @@ flowchart TB
         B8["/make-pr\n^\saz\s+repos\s+pr\s+create"]
         B9["/push\n^\sgit\s+push"]
         B10["/safe-delete\n^\srm\s+(.*[[:space:]])?(--recursive|-[a"]
+        B11["/safe-delete\n^\sgit\s+branch\s+(.*[[:space:]])?(-[a-z"]
+        B12["/safe-delete\n^\sgit\s+branch\s+(.*[[:space:]])?(-[a-z"]
+        B13["/safe-delete\n^\sgit\s+branch\s+(.*[[:space:]])?(-[a-z"]
+        B14["/safe-delete\n^\sgit\s+worktree\s+remove\s+(.*[[:space"]
     end
 
     ASK -.-> gates

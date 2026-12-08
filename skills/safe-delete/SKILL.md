@@ -1,11 +1,11 @@
 ---
 name: safe-delete
-description: Safely handles recursive file/directory deletion by classifying targets, backing up what can't be recovered, and verifying nothing is lost before committing the delete. Use when running rm -rf, rm -r, deleting directories, removing files recursively, cleaning up paths, delete folder, remove directory, or clean up.
+description: Safely handles recursive file/directory deletion, forced branch deletes and forced worktree removal by classifying targets, backing up what can't be recovered, and verifying nothing is lost before committing the delete. Use when running rm -rf, rm -r, git branch -D, git worktree remove --force, deleting directories, removing files recursively, cleaning up merged branches or worktrees, delete folder, remove directory, or clean up.
 compatibility: Requires git for full classification. Falls back to tmp backup without git.
 allowed-tools: Bash Read
 metadata:
   author: Saturate
-  version: "1.1"
+  version: "1.2"
 ---
 
 # Safe Delete
@@ -17,6 +17,8 @@ metadata:
 - [ ] Verify backup exists
 - [ ] Delete
 - [ ] Verify nothing broke
+
+Deleting branches or worktrees instead of files? Follow [Branches and worktrees](#branches-and-worktrees).
 
 ## Step 0: Classify Every Target
 
@@ -137,9 +139,51 @@ git checkout backup/before-delete-<timestamp> -- <path>
 cp -r "$BACKUP_DIR/<path>" <path>
 ```
 
+## Branches and worktrees
+
+`git branch -D` and `git worktree remove --force` are the git versions of `rm -rf`. A squash merge leaves every merged branch looking unmerged, so `git branch -d` refuses; check that the work landed instead.
+
+### Branch: is every commit somewhere else?
+
+Check each branch in this order and stop at the first that holds:
+
+```bash
+BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||')
+git log --oneline "origin/$BASE..<branch>"                 # empty: merged normally
+git branch -r --contains <branch>                          # listed: the remote still has it
+gh pr list --head <branch> --state merged --json number,headRefOid   # GitHub squash merge
+az repos pr list --source-branch <branch> --status completed \
+  --query "[].{id:pullRequestId,tip:lastMergeSourceCommit.commitId}"  # Azure DevOps
+```
+
+A merged PR counts only when its head commit equals `git rev-parse <branch>`. A local commit after the PR merged is not in the base.
+
+When none holds, the branch has commits that exist nowhere else. Show them (`git log --oneline origin/$BASE..<branch>`) and ask before deleting.
+
+### Worktree: what does `--force` throw away?
+
+```bash
+git -C <worktree> status --porcelain --untracked-files=all
+```
+
+Classify each line with the Step 0 table and back up what needs it: `git -C <worktree> stash push --include-untracked -- <paths>` keeps it in the shared stash, readable from the main checkout. Stop servers whose working directory is inside the worktree (`lsof -a -d cwd -p <pid>`) before removing it.
+
+### Delete
+
+Remove the worktree before its branch; git won't delete a branch a worktree has checked out. Note each tip first, so the report can say how to restore it:
+
+```bash
+git rev-parse <branch>
+git worktree remove --force <worktree>
+git branch -D <branch>
+```
+
+Report each deleted branch with its tip. `git branch <branch> <sha>` restores one until garbage collection prunes the commit, two weeks by default.
+
 ## Anti-Patterns
 
 - Don't delete without classifying first — you might lose untracked work
 - Don't back up regenerable directories (node_modules, dist) — waste of time and disk
 - Don't skip the verification step — "it should be fine" is how data gets lost
 - Don't delete `.git` directories — that's destructive beyond recovery
+- Don't force-delete a branch because `git branch -d` refused; after a squash merge that refusal says nothing about whether the work landed
