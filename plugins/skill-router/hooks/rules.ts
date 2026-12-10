@@ -71,6 +71,11 @@ const PREFIXES = [
 const GIT_GLOBAL_OPTIONS =
   /^git(?:\s+(?:-[Cc]\s+\S+|-[pP]|--(?:git-dir|work-tree|namespace|attr-source|super-prefix|config-env)\s+\S+|--[a-z][a-z-]*(?:=\S+)?))+(?=\s)/i
 
+// `az --debug repos pr update` is matched as a PR update. az 2.90 rejects a
+// global flag before the command words, so this only adds asks; it keeps
+// the gates if a version accepts them.
+const AZ_GLOBAL_OPTIONS = /^az(?:\s+(?:(?:--subscription|--output|-o|--query)\s+\S+|-[A-Za-z]|--[a-z][a-z-]*(?:=\S+)?))+(?=\s)/i
+
 function stripPrefixes(segment: string): string {
   let out = segment.trim()
   for (let changed = true; changed; ) {
@@ -83,7 +88,7 @@ function stripPrefixes(segment: string): string {
       }
     }
   }
-  return out.replace(GIT_GLOBAL_OPTIONS, 'git')
+  return out.replace(GIT_GLOBAL_OPTIONS, 'git').replace(AZ_GLOBAL_OPTIONS, 'az')
 }
 
 // Index of the `)` closing the `(` at `open`, or the end of the text.
@@ -183,7 +188,7 @@ const MAX_DEPTH = 20
 // the line that opens the heredoc still runs, so it is kept.
 // The body is blanked to spaces rather than cut so every position still lines
 // up with the command as written.
-function split(command: string): { parts: string[]; sources: string[]; inner: string[] } {
+function split(command: string): { parts: string[]; sources: string[]; separators: string[]; inner: string[] } {
   const withoutHeredocs = command.replace(
     /<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g,
     (whole: string, _quote: string, _word: string, rest: string) => {
@@ -194,6 +199,7 @@ function split(command: string): { parts: string[]; sources: string[]; inner: st
   const { outer, inner, from, to } = blankQuotes(withoutHeredocs)
   const parts: string[] = []
   const sources: string[] = []
+  const separators: string[] = []
   let start = 0
   // `2>&1` and `&>` are redirections, not a background `&`. After an escaped
   // `\>` (an odd run of backslashes) the `&` is one again, and so it is after
@@ -201,11 +207,13 @@ function split(command: string): { parts: string[]; sources: string[]; inner: st
   for (const m of outer.matchAll(/\|\||&&|\|&|(?:(?<!(?:^|[^\\])(?:\\\\)*[<>])|(?<=<\d*-\d*>))&(?!>)|[;|\n]|[()]/g)) {
     parts.push(outer.slice(start, m.index))
     sources.push(source(command, from, to, start, m.index))
+    separators.push(m[0])
     start = m.index + m[0].length
   }
   parts.push(outer.slice(start))
   sources.push(source(command, from, to, start, outer.length))
-  return { parts, sources, inner }
+  separators.push('')
+  return { parts, sources, separators, inner }
 }
 
 function source(command: string, from: number[], to: number[], start: number, end: number): string {
@@ -229,6 +237,18 @@ function canonical(segment: string): string {
       return commandWords ? word.toLowerCase() : word
     })
     .join('')
+}
+
+// Each simple command as the rules match it, with the words it was written
+// with (quotes blanked), its text as written, and the separator that ended
+// it, so a caller can tell what a stripped prefix or a cut was.
+export function commandParts(command: string, depth = 0): { segment: string; raw: string; source: string; separator: string }[] {
+  const { parts, sources, separators, inner } = split(command)
+  const out = parts
+    .map((part, i) => ({ segment: canonical(stripPrefixes(part)), raw: part.trim(), source: sources[i] ?? '', separator: separators[i] ?? '' }))
+    .filter(part => part.segment.length > 0)
+  if (depth >= MAX_DEPTH) return out
+  return [...out, ...inner.flatMap(body => commandParts(body, depth + 1))]
 }
 
 export function commandSegments(command: string, depth = 0): string[] {
