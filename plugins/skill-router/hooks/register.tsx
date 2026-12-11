@@ -84,7 +84,8 @@ const SKIPS_SAFEGUARD = 4
 
 export type Level = 'on' | 'trusted' | 'off'
 const LEVELS: readonly Level[] = ['on', 'trusted', 'off']
-const RUNS_UP_TO: Readonly<Record<Level, number>> = { on: READ, trusted: UNDOABLE, off: PUBLIC }
+// Off is off: every tier runs, each leaving a transcript line.
+const RUNS_UP_TO: Readonly<Record<Level, number>> = { on: READ, trusted: UNDOABLE, off: SKIPS_SAFEGUARD }
 
 // A gate name not listed here loses work until someone says otherwise.
 const TIER_OF_GATE: Readonly<Record<string, number>> = {
@@ -375,7 +376,8 @@ async function tiersOf($: EngineInterface, e: object, command: string | undefine
     const mine = ofGate.map(p => p.segment)
     let tier = baseTier(gate)
     if (gate.skills.includes('confirm-write') && ofGate.length > 0 && !ANSI_QUOTE.test(command ?? '') && ofGate.every(p => bareAz(p.raw) && plainlyWritten(p, zsh) && azRead(p.segment))) tier = READ
-    if (tier > READ && tier <= RUNS_UP_TO[level] && (await skipsSafeguard($, e, command, gate, mine, gates))) tier = SKIPS_SAFEGUARD
+    // Where the level runs even a skipped safeguard, there is nothing to look up.
+    if (tier > READ && tier <= RUNS_UP_TO[level] && RUNS_UP_TO[level] < SKIPS_SAFEGUARD && (await skipsSafeguard($, e, command, gate, mine, gates))) tier = SKIPS_SAFEGUARD
     out.set(gate, tier)
   }
   return out
@@ -384,7 +386,7 @@ async function tiersOf($: EngineInterface, e: object, command: string | undefine
 const LEVEL_TEXT: Readonly<Record<Level, string>> = {
   on: 'on: every gate asks, except REST reads',
   trusted: 'trusted: Azure DevOps PR updates and votes, MCP PR writes and lease pushes to a feature branch run without asking; posts, commands that lose work and policy bypasses still ask',
-  off: 'off: posts, Azure DevOps PR updates and votes, MCP PR writes and lease pushes to a feature branch run without asking; force pushes, hard resets, forks, az write calls, lease pushes to the default branch, PR changes outside this directory and policy bypasses still ask',
+  off: 'off: every gated call runs without asking, force pushes, hard resets and policy bypasses included, each leaving a transcript line',
 }
 
 async function sessionKey($: EngineInterface, scope: string | undefined): Promise<string | undefined> {
