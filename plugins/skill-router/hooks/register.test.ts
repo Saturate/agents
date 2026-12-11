@@ -959,7 +959,7 @@ test('a lease push with a no-break space or vertical tab between words is not al
 
 const typed = (args: string) => ({ command: 'gates', args, origin: { kind: 'composer' } }) as const
 
-test('/gates off skips the dialog but still asks before a force push', async ($, on) => {
+test('/gates off runs every gated call, hard resets included, and on brings the dialogs back', async ($, on) => {
   const setup: Setup = { answer: "Don't run", ran: [], asked: [], logged: [] }
   engine(on, setup)
 
@@ -973,13 +973,12 @@ test('/gates off skips the dialog but still asks before a force push', async ($,
     await $.command.run(typed('on'))
   }
 
-  expect(setup.ran).toEqual(['gh pr comment 1 --body "first"', 'gh pr comment 1 --body "second"'])
-  expect(setup.asked.length).toBe(2)
-  expect(setup.asked.every(q => q.includes('git reset --hard'))).toBe(true)
-  expect(setup.logged?.some(l => l.includes('approvals are off'))).toBe(true)
+  expect(setup.ran).toEqual(['gh pr comment 1 --body "first"', 'git reset --hard', 'gh pr comment 1 --body "second"', 'git reset --hard'])
+  expect(setup.asked.length).toBe(0)
+  expect(setup.logged?.filter(l => l.includes('approvals are off')).length).toBe(4)
 
   await $.tool.call({ tool: 'Bash', command: 'gh pr comment 2 --body "back on"' })
-  expect(setup.asked.length).toBe(3)
+  expect(setup.asked.length).toBe(1)
 })
 
 test('approvals are off only in the session that turned them off', async ($, on) => {
@@ -1027,10 +1026,10 @@ test('REST reads run at every level without a dialog or a transcript line', asyn
   expect(setup.logged).toEqual([])
 })
 
-test('REST writes, and methods the hook cannot read, ask even with approvals off', async ($, on) => {
+test('REST writes, and methods the hook cannot read, ask even at trusted', async ($, on) => {
   const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
   engine(on, setup)
-  await $.command.run(typed('off'))
+  await $.command.run(typed('trusted'))
 
   const writes = [
     'az devops invoke --area git --resource pullRequestThreads --http-method POST',
@@ -1114,7 +1113,7 @@ test('trusted runs PR updates and feature-branch lease pushes, and still asks be
   expect(setup.logged?.filter(l => l.includes('approvals are trusted')).length).toBe(2)
 })
 
-test('a policy bypass or a lease push to the default branch asks at every level', async ($, on) => {
+test('a policy bypass or a lease push to the default branch asks at every level but off', async ($, on) => {
   const setup: Setup = {
     answer: "Don't run",
     ran: [],
@@ -1123,16 +1122,19 @@ test('a policy bypass or a lease push to the default branch asks at every level'
   }
   engine(on, setup)
 
-  for (const level of ['trusted', 'off'] as const) {
+  const calls = [
+    'az repos pr update --id 12 --status completed --bypass-policy true',
+    'az repos pr update --id 77 --status completed',
+    'az repos pr update --id 404 --status completed',
+    'git push --force-with-lease origin main',
+  ]
+  for (const level of ['on', 'trusted', 'off'] as const) {
     await $.command.run(typed(level))
-    await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 12 --status completed --bypass-policy true' })
-    await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 77 --status completed' })
-    await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 404 --status completed' })
-    await $.tool.call({ tool: 'Bash', command: 'git push --force-with-lease origin main' })
+    for (const command of calls) await $.tool.call({ tool: 'Bash', command })
     await $.tool.call({ tool: 'mcp__ado__repo_pull_request_thread_write', project: 'P', repositoryId: 'web', bypassPolicy: true })
   }
 
-  expect(setup.ran).toEqual([])
+  expect(setup.ran).toEqual([...calls, 'mcp__ado__repo_pull_request_thread_write'])
   expect(setup.asked.length).toBe(10)
 })
 
@@ -1225,9 +1227,9 @@ test('without the session id a saved project level is not used, since a stricter
 test('the dialog still shows a body file when the level lets that part through', async ($, on) => {
   const setup: Setup = { answer: "Don't run", ran: [], asked: [], logged: [], files: { '/repo/body.md': 'ROOT BODY' } }
   engine(on, setup)
-  await $.command.run(typed('off'))
+  await $.command.run(typed('trusted'))
 
-  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body-file body.md && git reset --hard' })
+  await $.tool.call({ tool: 'Bash', command: 'git push --force-with-lease origin fix/x && gh pr comment 1 --body-file body.md' })
   await $.command.run(typed('on'))
   await $.tool.call({ tool: 'Bash', command: 'az rest --url https://management.azure.com/x; gh pr comment 1 --body-file body.md' })
 
@@ -1235,10 +1237,10 @@ test('the dialog still shows a body file when the level lets that part through',
   expect(setup.logged?.filter(l => l.includes('ROOT BODY')).length).toBe(2)
 })
 
-test('a git failure at off asks about a lease push rather than refusing it', async ($, on) => {
+test('a git failure at trusted asks about a lease push rather than refusing it', async ($, on) => {
   const setup: Setup = { answer: 'Run it', ran: [], asked: [], failing: 'repo' }
   engine(on, setup)
-  await $.command.run(typed('off'))
+  await $.command.run(typed('trusted'))
 
   await $.tool.call({ tool: 'Bash', command: LEASE })
 
