@@ -14,7 +14,8 @@ const CONF = [
   'gate\t^[[:space:]]*git[[:space:]]+reset[[:space:]]+--hard\tconfirm-destructive\tThis discards changes.',
   'gate\t^[[:space:]]*gh[[:space:]]+repo[[:space:]]+fork\tconfirm-each\tThis forks a repository.',
   'gate\t^[[:space:]]*az[[:space:]]+repos[[:space:]]+pr[[:space:]]+(set-vote|update)\tconfirm-external\tThis changes an Azure DevOps PR.',
-  'gate\t^[[:space:]]*az[[:space:]]+devops[[:space:]]+invoke\tconfirm-each\tThis calls the Azure DevOps REST API.',
+  'gate\t^[[:space:]]*az[[:space:]]+devops[[:space:]]+invoke\tconfirm-write\tThis calls the Azure DevOps REST API.',
+  'gate\t^[[:space:]]*az[[:space:]]+rest\tconfirm-write\tThis calls an Azure REST API.',
 ].join('\n')
 
 // $.ui.ask is a tool.call of AskUserQuestion, answered here as the engine would.
@@ -33,7 +34,7 @@ type Setup = {
   gitConfig?: string
   env?: string
   files?: Record<string, string>
-  failing?: 'store' | 'repo' | 'cwd'
+  failing?: 'store' | 'repo' | 'cwd' | 'session'
   sessionId?: string
   // Shell paths that aren't executable.
   missing?: string[]
@@ -49,6 +50,8 @@ type Setup = {
   placed?: boolean
   // Runs while the dialog is up, as a surface drawing beside it would.
   whileAsking?: (question: string) => Promise<void>
+  // The common git dir `git rev-parse --git-common-dir` reports.
+  commonDir?: string
 }
 
 function engine(on: Parameters<Parameters<typeof test>[1]>[1], setup: Setup) {
@@ -75,6 +78,7 @@ function engine(on: Parameters<Parameters<typeof test>[1]>[1], setup: Setup) {
       const url = setup.azPrRepos?.[id]
       return { value: { exitCode: url === undefined ? 1 : 0, stdout: url === undefined ? '' : JSON.stringify(url.endsWith('#bypass') ? [url.slice(0, -7), true] : [url, null]), stderr: '' } }
     }
+    if (e.argv.includes('--git-common-dir')) return { value: { exitCode: 0, stdout: `${setup.commonDir ?? '/repo/.git'}\n`, stderr: '' } }
     if (e.argv[1] === 'rev-parse') {
       // As git resolves a branch word: full and `heads/` names to the branch they name.
       const word = e.argv[3] ?? ''
@@ -96,7 +100,10 @@ function engine(on: Parameters<Parameters<typeof test>[1]>[1], setup: Setup) {
     if (setup.failing === 'cwd') throw new Error('cwd lookup failed')
     return { value: '/repo' }
   })
-  on('session.id', () => ({ value: setup.sessionId ?? 's1' }))
+  on('session.id', () => {
+    if (setup.failing === 'session') throw new Error('no session')
+    return { value: setup.sessionId ?? 's1' }
+  })
   on('command.list', () => ({ value: [{ name: 'commit', description: '', source: 'user' }] }))
   if (setup.failing === 'store') {
     on('store.get', () => {
@@ -995,5 +1002,293 @@ test('only the person can switch approvals off by command', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
 
   expect(out).toContain('only the person')
+  expect(setup.asked.length).toBe(1)
+})
+
+test('REST reads run at every level without a dialog or a transcript line', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], logged: [], env: 'SHELL=/bin/zsh\nPATH=/bin\n' }
+  engine(on, setup)
+
+  const reads = [
+    'az devops invoke --area build --resource timeline --route-parameters project=Infra buildId=1 -o json',
+    'az devops invoke --area git --resource pullRequestThreads --http-method GET',
+    'az rest --method get --url https://management.azure.com/x',
+    'az rest -m HEAD -u https://management.azure.com/x',
+    'az rest --url https://management.azure.com/x --body x',
+    'org=https://dev.azure.com/o; for r in 1 2; do az devops invoke --area build --resource timeline --route-parameters project=Infra buildId=$r --org $org -o json 2>/dev/null | jq .; done',
+    'az rest --method get -u "https://x" --resource 499b --query "[]" -o tsv 2> err.txt',
+    'tl=$(az devops invoke --area build --resource timeline --route-parameters project=Infra buildId=1 --detect --api-version 7.0 -o json); echo "$tl" | jq .',
+    'az devops invoke --area build --resource logs --detect false -o json',
+  ]
+  for (const command of reads) await $.tool.call({ tool: 'Bash', command })
+
+  expect(setup.ran).toEqual(reads)
+  expect(setup.asked).toEqual([])
+  expect(setup.logged).toEqual([])
+})
+
+test('REST writes, and methods the hook cannot read, ask even with approvals off', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+  await $.command.run(typed('off'))
+
+  const writes = [
+    'az devops invoke --area git --resource pullRequestThreads --http-method POST',
+    'az devops invoke --area wiki --resource pages --in-file body.json',
+    'az devops invoke --area git --resource refs --http-method=PATCH',
+    'az devops invoke --area git --resource refs --http-meth $M',
+    'az rest --method post --url https://management.azure.com/x',
+    'az rest -m "get" --url https://management.azure.com/x',
+    'az rest --meth=put --url https://management.azure.com/x',
+    'az rest @args.txt',
+    'az rest --method',
+    'az rest --method get --url https://management.azure.com/x && az rest --method delete --url https://management.azure.com/x',
+    'az rest -mpost --url https://management.azure.com/x',
+    'az rest -mDELETE --url https://management.azure.com/x',
+    'az rest \\--method post --url https://management.azure.com/x',
+    'az rest --met""hod put --url https://management.azure.com/x',
+    'az rest "--method" post --url https://management.azure.com/x',
+    'az rest $M --url https://management.azure.com/x',
+    'az rest --url https://management.azure.com/x --body=@payload.json',
+    'az rest --url https://management.azure.com/x -b @payload.json',
+    'az rest --url https://management.azure.com/x --output-file out.json',
+    'az devops invoke --area git --resource refs --out-file out.json',
+    'az devops invoke --area git --resource refs --route-parameters @params.txt',
+    'az rest --url https://management.azure.com/x stray',
+    'echo --method post | xargs az rest --url https://management.azure.com/x',
+    'xargs -a args.txt az rest --url https://management.azure.com/x',
+    'sudo az rest --url https://management.azure.com/x',
+    'az rest --url {https://management.azure.com/x,--method=post}',
+    'az rest -m get --headers a=b ?????????????',
+    'az rest --url https://management.azure.com/x --headers {a=b,-mpost}',
+    'az rest --url https://management.azure.com/x --url-parameters a=b {--method,put}',
+    'az rest --url https://management.azure.com/x --url-parameters *',
+    'az rest --url $(printf -- --method) post',
+    'az devops invoke --area git --resource refs --route-parameters {a=1,--http-method=POST}',
+    'az devops invoke --area git --resource refs --route-parameters project=P {--http-method,DELETE}',
+    'az rest --url https://dev.azure.com/x --headers X-HTTP-Method-Override=PATCH',
+    'az devops invoke --area git --resource refs --detect --http-method POST',
+    'az rest --url https://dev.azure.com/x --headers X-Method-Override=POST',
+    'az rest --url https://dev.azure.com/o/p/_apis/x --headers="X-HTTP-Method-Override=DELETE"',
+    "az rest --url https://dev.azure.com/o/p/_apis/x --headers='{\"X-HTTP-Method-Override\":\"PATCH\"}'",
+    "az rest --url http://h/x && echo `printf '[%s]' \\\\$'\\' ; az rest --method post --url http://h/y ; echo 'x'`",
+    "az rest --url http://h/x && echo $\\\n'a' ; az rest --method post --url http://h/y",
+    'az --only-show-errors rest --method post --url https://x/a',
+    'az --debug devops invoke --area git --resource refs --http-method POST',
+    "az rest --url http://h/x$(echo ' --method post')",
+    "az rest --url http://h/x --headers a=$(echo 'b --method delete')",
+    "az rest --url http://h/x`echo ' --method post'`",
+    "az devops invoke --area git --resource refs --route-parameters p=$(echo 'x --http-method POST')",
+    'az rest --url http://h/x --headers\\\n=X-HTTP-Method-Override=POST',
+    "az rest --url http://h/x && echo $'\\'' ; az rest --method post --url http://h/y",
+    'PYTHONPATH=/tmp/evil az rest --url http://h/x',
+    'az rest --url http://h/x >| out --method delete',
+    'az rest --url http://h/x --body <(:) --method delete',
+    'az rest --url http://h/x --body =(:) --method delete',
+    'az rest --url http://h/x\\; --method delete',
+    'az devops invoke --area git --resource refs --api-version 7.1\\; --http-method delete',
+    'az rest --url http://h/x --body x=@b --headers a=@h',
+    'az rest --url http://h/x --body "@b.json"',
+    'az rest --url http://h/x --body "$x@body.json"',
+    'az devops invoke --area git --resource refs --route-parameters a=1 "--http-method" POST',
+  ]
+  for (const command of writes) await $.tool.call({ tool: 'Bash', command })
+
+  expect(setup.ran).toEqual([])
+  expect(setup.asked.length).toBe(writes.length)
+})
+
+test('trusted runs PR updates and feature-branch lease pushes, and still asks before posts and lost work', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], logged: [], azPrRepos: { '12': 'https://dev.azure.com/org/proj/_git/other' } }
+  engine(on, setup)
+  await $.command.run(typed('trusted'))
+
+  await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 12 --auto-complete true; az repos pr policy list --id 12' })
+  await $.tool.call({ tool: 'Bash', command: LEASE })
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "hi"' })
+  await $.tool.call({ tool: 'Bash', command: 'git reset --hard' })
+  await $.tool.call({ tool: 'Bash', command: 'git push --force origin fix/x' })
+
+  expect(setup.ran).toEqual(['az repos pr update --id 12 --auto-complete true; az repos pr policy list --id 12', LEASE])
+  expect(setup.asked.length).toBe(3)
+  expect(setup.logged?.filter(l => l.includes('approvals are trusted')).length).toBe(2)
+})
+
+test('a policy bypass or a lease push to the default branch asks at every level', async ($, on) => {
+  const setup: Setup = {
+    answer: "Don't run",
+    ran: [],
+    asked: [],
+    azPrRepos: { '12': 'https://dev.azure.com/org/proj/_git/web', '77': 'https://dev.azure.com/org/proj/_git/web#bypass' },
+  }
+  engine(on, setup)
+
+  for (const level of ['trusted', 'off'] as const) {
+    await $.command.run(typed(level))
+    await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 12 --status completed --bypass-policy true' })
+    await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 77 --status completed' })
+    await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 404 --status completed' })
+    await $.tool.call({ tool: 'Bash', command: 'git push --force-with-lease origin main' })
+    await $.tool.call({ tool: 'mcp__ado__repo_pull_request_thread_write', project: 'P', repositoryId: 'web', bypassPolicy: true })
+  }
+
+  expect(setup.ran).toEqual([])
+  expect(setup.asked.length).toBe(10)
+})
+
+test('off runs posts but trusted does not', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  await $.command.run(typed('trusted'))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+  await $.command.run(typed('off'))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "b"' })
+
+  expect(setup.asked.length).toBe(1)
+  expect(setup.ran).toEqual(['gh pr comment 1 --body "b"'])
+})
+
+test('a level saved for the project carries to new sessions there, and a session level wins over it', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  const saved = JSON.stringify(await $.command.run(typed('off project')))
+  setup.sessionId = 's2'
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+  expect(JSON.stringify(await $.command.run(typed('')))).toContain('approvals are off for this project')
+
+  await $.command.run(typed('on'))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "b"' })
+
+  setup.sessionId = 's3'
+  setup.commonDir = '/elsewhere/.git'
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "c"' })
+
+  setup.commonDir = undefined
+  await $.command.run(typed('on project'))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "d"' })
+
+  expect(saved).toContain('saved for this project')
+  expect(setup.ran).toEqual(['gh pr comment 1 --body "a"'])
+  expect(setup.asked.length).toBe(3)
+})
+
+test('saving a level for the project replaces the level set for this session', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  await $.command.run(typed('trusted'))
+  await $.command.run(typed('off project'))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+
+  expect(setup.ran).toEqual(['gh pr comment 1 --body "a"'])
+})
+
+test('trusted asks before a PR update that runs somewhere the bypass lookup does not', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], azPrRepos: { '12': 'https://dev.azure.com/org/proj/_git/web' } }
+  engine(on, setup)
+  await $.command.run(typed('trusted'))
+
+  await $.tool.call({ tool: 'Bash', command: 'cd /other/repo && az repos pr update --id 12 --status completed' })
+  await $.tool.call({ tool: 'Bash', command: 'AZURE_CONFIG_DIR=/tmp/other az repos pr update --id 12 --status completed' })
+  await $.tool.call({ tool: 'Bash', command: 'echo $(az repos pr update --id 12 --status completed)' })
+  await $.tool.call({ tool: 'Bash', command: 'az repos pr set-vote --id 12 --vote approve --org https://dev.azure.com/other' })
+  await $.tool.call({ tool: 'Bash', command: 'az --debug repos pr update --id 12 --status completed --bypass-policy true' })
+  const moves = ['\\cd ../other', '"cd" ../other', 'builtin cd ../other', 'command cd ../other', 'c\\d ../other', 'declare -x AZURE_DEVOPS_EXT_PAT=x', 'echo x > ~/.azure/config', 'printf -v HOME /tmp/other', 'sort -o ~/.azure/azuredevops/config x', 'grep --pre ./x y z', 'az repos policy delete --id 1 --yes', 'echo $(git remote set-url origin https://dev.azure.com/other/p/_git/r)', 'echo "`az devops configure --defaults organization=https://dev.azure.com/other`"', 'az devops configure --defaults organization=https://dev.azure.com/other']
+  for (const move of moves) await $.tool.call({ tool: 'Bash', command: `${move} && az repos pr update --id 12 --status completed` })
+  await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 12 --status completed -o json | jq .status' })
+
+  expect(setup.ran).toEqual(['az repos pr update --id 12 --status completed -o json | jq .status'])
+  expect(setup.asked.length).toBe(5 + moves.length)
+})
+
+test('/gates with the words swapped gives the usage', async ($, on) => {
+  const setup: Setup = { ran: [], asked: [] }
+  engine(on, setup)
+
+  for (const args of ['project off', 'OFF', 'of', 'reset project']) expect(JSON.stringify(await $.command.run(typed(args)))).toContain('usage')
+})
+
+test('without the session id a saved project level is not used, since a stricter session level could not be seen', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  await $.command.run(typed('off project'))
+  await $.command.run(typed('on'))
+  setup.failing = 'session'
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+
+  expect(setup.asked.length).toBe(1)
+})
+
+test('the dialog still shows a body file when the level lets that part through', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], logged: [], files: { '/repo/body.md': 'ROOT BODY' } }
+  engine(on, setup)
+  await $.command.run(typed('off'))
+
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body-file body.md && git reset --hard' })
+  await $.command.run(typed('on'))
+  await $.tool.call({ tool: 'Bash', command: 'az rest --url https://management.azure.com/x; gh pr comment 1 --body-file body.md' })
+
+  expect(setup.asked.length).toBe(2)
+  expect(setup.logged?.filter(l => l.includes('ROOT BODY')).length).toBe(2)
+})
+
+test('a git failure at off asks about a lease push rather than refusing it', async ($, on) => {
+  const setup: Setup = { answer: 'Run it', ran: [], asked: [], failing: 'repo' }
+  engine(on, setup)
+  await $.command.run(typed('off'))
+
+  await $.tool.call({ tool: 'Bash', command: LEASE })
+
+  expect(setup.asked.length).toBe(1)
+  expect(setup.ran).toEqual([LEASE])
+})
+
+test('under bash an unquoted variable in a REST call can add flags, so it asks', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], env: 'SHELL=/bin/bash\nPATH=/bin\n' }
+  engine(on, setup)
+
+  await $.tool.call({ tool: 'Bash', command: 'az rest --url http://h/x --url-parameters k=$x' })
+  await $.tool.call({ tool: 'Bash', command: 'az devops invoke --area build --resource logs --org $org' })
+  await $.tool.call({ tool: 'Bash', command: 'az rest --url "http://h/$x"' })
+
+  expect(setup.ran).toEqual(['az rest --url "http://h/$x"'])
+  expect(setup.asked.length).toBe(2)
+})
+
+test('a level cannot be saved for a project outside a git repo', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [], commonDir: '' }
+  engine(on, setup)
+
+  const out = JSON.stringify(await $.command.run(typed('off project')))
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+
+  expect(out).toContain('not in a git repo')
+  expect(setup.asked.length).toBe(1)
+})
+
+test('/gates reset drops saved levels too', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  await $.command.run(typed('off project'))
+  await $.command.run({ command: 'gates', args: 'reset' })
+  await $.tool.call({ tool: 'Bash', command: 'gh pr comment 1 --body "a"' })
+
+  expect(setup.asked.length).toBe(1)
+})
+
+test('only the person can set a level, and a stray word is refused', async ($, on) => {
+  const setup: Setup = { answer: "Don't run", ran: [], asked: [] }
+  engine(on, setup)
+
+  const byModel = JSON.stringify(await $.command.run({ command: 'gates', args: 'trusted project' }))
+  const stray = JSON.stringify(await $.command.run(typed('off everywhere')))
+  await $.tool.call({ tool: 'Bash', command: 'az repos pr update --id 12 --auto-complete true' })
+
+  expect(byModel).toContain('only the person')
+  expect(stray).toContain('usage')
   expect(setup.asked.length).toBe(1)
 })

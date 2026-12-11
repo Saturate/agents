@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { block, formatCommand, formatTool } from './format'
 import type { Shown } from './format'
-import { commandSegments, judge, outerParts, outerSegments, parseRules, ruleId, skillName } from './rules'
+import { commandParts, commandSegments, judge, outerParts, outerSegments, parseRules, ruleId, skillName } from './rules'
 import type { Rule } from './rules'
 
 const MAIN = 'main'
@@ -74,19 +74,317 @@ const STORE_KEY = 'allowed-gates'
 // sessionKey: one hooks module can serve several sessions (teammates).
 const sessionAllowed = new Map<string, Set<string>>()
 
-// Sessions whose person switched the approval dialogs off. Never written
-// down, so every new session starts with them on.
-const gatesOff = new Set<string>()
+// How much a gated call risks, lowest first. A level runs every tier up to
+// its own without the dialog; the rest ask.
+const READ = 0
+const UNDOABLE = 1
+const PUBLIC = 2
+const LOSES_WORK = 3
+const SKIPS_SAFEGUARD = 4
 
-async function isOff($: EngineInterface): Promise<boolean> {
-  return $.session.id().then(id => gatesOff.has(id), () => false)
+export type Level = 'on' | 'trusted' | 'off'
+const LEVELS: readonly Level[] = ['on', 'trusted', 'off']
+const RUNS_UP_TO: Readonly<Record<Level, number>> = { on: READ, trusted: UNDOABLE, off: PUBLIC }
+
+// A gate name not listed here loses work until someone says otherwise.
+const TIER_OF_GATE: Readonly<Record<string, number>> = {
+  'confirm-external': UNDOABLE,
+  'confirm-lease': UNDOABLE,
+  'draft-first': PUBLIC,
 }
 
-async function setOff($: EngineInterface, off: boolean): Promise<void> {
-  const id = await $.session.id()
-  if (off) gatesOff.add(id)
-  else gatesOff.delete(id)
-  changed($)
+function baseTier(gate: Rule): number {
+  for (const name of gate.skills) {
+    const tier = TIER_OF_GATE[name]
+    if (tier !== undefined) return tier
+  }
+  return LOSES_WORK
+}
+
+const LEVELS_KEY = 'gate-levels'
+
+// A level the person set for this session wins over the project's saved one.
+// Never written down, so it ends with the session.
+const sessionLevels = new Map<string, Level>()
+// The level each session last worked out, for the footer, which can't run git.
+const shownLevels = new Map<string, Level>()
+
+function isLevel(value: unknown): value is Level {
+  return typeof value === 'string' && LEVELS.some(l => l === value)
+}
+
+// Worktrees of one repo share its common git dir, and with it the level.
+// Outside a repo there is no project to save a level for.
+async function projectKey($: EngineInterface): Promise<string | undefined> {
+  const cwd = await $.session.cwd()
+  const git = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, timeoutMs: 5000 }).catch(() => undefined)
+  // Before git 2.31 the option is echoed back as a line of its own.
+  const dir = git?.exitCode === 0 ? git.stdout.trim() : ''
+  return dir.startsWith('/') && !dir.includes('\n') ? dir.replace(/\/\.git$/, '') : undefined
+}
+
+async function readLevels($: EngineInterface): Promise<Map<string, Level>> {
+  const value = await $.store.get(LEVELS_KEY)
+  const out = new Map<string, Level>()
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return out
+  for (const [project, level] of Object.entries(value)) if (isLevel(level)) out.set(project, level)
+  return out
+}
+
+async function saveLevel($: EngineInterface, project: string, level: Level): Promise<void> {
+  const all = await readLevels($)
+  if (level === 'on') all.delete(project)
+  else all.set(project, level)
+  await $.store.set(LEVELS_KEY, Object.fromEntries(all))
+}
+
+type LevelFrom = { level: Level; from: 'session' | 'project' | 'default' }
+
+// A failed lookup means `on`: every gate asks.
+async function levelOf($: EngineInterface): Promise<LevelFrom> {
+  const id = await $.session.id().catch(() => undefined)
+  // Without the session, a stricter level set for it can't be found.
+  if (id === undefined) return { level: 'on', from: 'default' }
+  const mine = sessionLevels.get(id)
+  let found: LevelFrom = { level: 'on', from: 'default' }
+  if (mine !== undefined) {
+    found = { level: mine, from: 'session' }
+  } else {
+    try {
+      const project = await projectKey($)
+      const saved = project === undefined ? undefined : (await readLevels($)).get(project)
+      if (saved !== undefined) found = { level: saved, from: 'project' }
+    } catch {
+      // Unknown means asking.
+    }
+  }
+  if (shownLevels.get(id) !== found.level) {
+    shownLevels.set(id, found.level)
+    changed($)
+  }
+  return found
+}
+
+// az rest and az devops invoke send a GET unless told otherwise. A call is a
+// read only when every word is one of their known flags or a value for one,
+// and any method it names is a read one. Anything else counts as a write: a
+// flag the shell rewrites (`\--method`, `--met""hod`, `$M`), a value
+// attached to `-m`, a body from an @file, or a flag that writes a local file.
+const READ_METHODS = /^(?:get|head|options)$/i
+
+type AzFlags = { method: ReadonlySet<string>; single: ReadonlySet<string>; multi: ReadonlySet<string>; bools: ReadonlySet<string> }
+
+const AZ_COMMON_SINGLE = ['--query', '-o', '--output', '--subscription', '--change-reference']
+const AZ_COMMON_BOOLS = ['--debug', '--verbose', '--only-show-errors', '--acquire-policy-token']
+
+const AZ_REST: AzFlags = {
+  method: new Set(['-m', '--method']),
+  single: new Set([...AZ_COMMON_SINGLE, '--url', '--uri', '-u', '--resource', '--body', '-b']),
+  multi: new Set(['--headers', '--url-parameters', '--uri-parameters']),
+  bools: new Set([...AZ_COMMON_BOOLS, '--skip-authorization-header']),
+}
+
+const AZ_INVOKE: AzFlags = {
+  method: new Set(['--http-method']),
+  single: new Set([...AZ_COMMON_SINGLE, '--area', '--resource', '--api-version', '--org', '--organization', '--media-type', '--accept-media-type', '--encoding']),
+  multi: new Set(['--route-parameters', '--query-parameters']),
+  bools: new Set(AZ_COMMON_BOOLS),
+}
+
+// `2>/dev/null`, `>out`, `2>&1`: the shell's, not az's.
+const REDIRECT = /^(?:\d*|&)(?:>>?|<)(?:&\d+|&-)?/
+// A key=value word in a multi-value flag; a variable there is the value.
+const KEY_VALUE = /^[A-Za-z0-9_.-]+=/
+// Quotes, escapes, variables, braces and globs can each make new words.
+const SHELL_REWRITES = /[\\"'`$*{}]/
+// Braces, globs and command output split into new words even in a value.
+const SPLITS_VALUE = /[{}*?`]|\$\(/
+// Some servers read these as the method of a GET.
+const METHOD_OVERRIDE = /^x-(?:http-)?method(?:-override)?[=:]/i
+
+export function azRead(segment: string): boolean {
+  const words = segment.trim().split(/\s+/)
+  const flags = words[0] === 'az' && words[1] === 'rest' ? AZ_REST : words[0] === 'az' && words[1] === 'devops' && words[2] === 'invoke' ? AZ_INVOKE : undefined
+  if (flags === undefined) return false
+  let multi = false
+  for (let i = flags === AZ_REST ? 2 : 3; i < words.length; i++) {
+    const word = words[i] ?? ''
+    const redirect = REDIRECT.exec(word)
+    if (redirect !== null) {
+      // `2> file` takes the next word as its target; `2>&1` has none.
+      if (redirect[0] === word && !/&(?:\d+|-)$/.test(word)) i++
+      continue
+    }
+    if (!word.startsWith('-')) {
+      if (!multi || word.startsWith('@') || METHOD_OVERRIDE.test(word) || SPLITS_VALUE.test(word)) return false
+      if (SHELL_REWRITES.test(word) && !KEY_VALUE.test(word)) return false
+      continue
+    }
+    multi = false
+    const eq = word.indexOf('=')
+    const flag = eq > 0 ? word.slice(0, eq) : word
+    const value = eq > 0 ? word.slice(eq + 1) : undefined
+    if (flags.bools.has(flag) && value === undefined) continue
+    // az devops invoke --detect takes true or false, or nothing.
+    if (flags === AZ_INVOKE && flag === '--detect') {
+      if (value === undefined && /^(?:true|false)$/i.test(words[i + 1] ?? '')) i++
+      else if (value !== undefined && !/^(?:true|false)$/i.test(value)) return false
+      continue
+    }
+    if (flags.multi.has(flag)) {
+      if (value !== undefined && (value.startsWith('@') || SPLITS_VALUE.test(value) || METHOD_OVERRIDE.test(value) || (SHELL_REWRITES.test(value) && !KEY_VALUE.test(value)))) return false
+      multi = value === undefined
+      continue
+    }
+    const isMethod = flags.method.has(flag)
+    if (!isMethod && !flags.single.has(flag)) return false
+    const given = value ?? words[++i]
+    if (given === undefined || given.startsWith('@') || given.startsWith('-') || SPLITS_VALUE.test(given)) return false
+    if (isMethod && !READ_METHODS.test(given)) return false
+  }
+  return true
+}
+
+// Prefixes that leave az's own words as written; xargs, sudo, env and the
+// rest can add arguments or change what runs.
+const WORD_KEEPING_PREFIXES = [/^[({!]\s*/, /^(?:then|do|else|elif|if|while|until)\s+/i]
+
+// The splitter reads shell syntax only as far as the rules need, so a read is
+// trusted only where the az call is written plainly enough that the shell and
+// the splitter must agree on its words: plain characters, `$name` variables,
+// quoted text with nothing to expand, and a redirect to /dev/null, of stderr
+// to a plain file name, or between streams. Anything else (`>|`, `<(...)`,
+// `=(...)`, `\;`, `$(...)`, a line continuation) means the call asks.
+const QUIET_REDIRECT = /(?:^|\s)(?:\d?>&\d|\d?>\s*\/dev\/null|2>\s*[\w./-]+)(?=\s|$)/g
+// Inside double quotes a variable stays one word.
+const QUOTED_PLAIN = /"(?:[^"$`\\]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\\[$"\\`])*"|'[^']*'/g
+const PLAIN_SOURCE = /^(?:[A-Za-z0-9\s._:/=,+%~?-]|\$[A-Za-z_][A-Za-z0-9_]*)*$/
+// A part cut at `(` is the start of a process substitution or a function.
+const PLAIN_END = /^(?:|;|\||&&|\|\||\n|\))$/
+
+// az reads a file for any word that starts with @ or has one right after its
+// first =, and an empty variable can put one there (`"$x@body.json"`), so any
+// @ in the call counts.
+const AZ_FILE = /@/
+
+// The splitter pairs every `'` as a plain quote, so in `$'...\'...'` it can
+// end the quote early or late and misplace the commands around it. A call
+// with `$'` anywhere is never a read, so a hidden write can't ride on one.
+const ANSI_QUOTE = /\$(?:\\\r?\n)*'/
+
+// bash splits an unquoted variable's value into words, so `k=$x` can add
+// flags; zsh keeps it one word unless the person set SH_WORD_SPLIT.
+function plainlyWritten(part: { source: string; separator: string }, zsh: boolean): boolean {
+  if (!PLAIN_END.test(part.separator) || AZ_FILE.test(part.source)) return false
+  const unquoted = part.source.replace(QUOTED_PLAIN, ' ').replace(QUIET_REDIRECT, ' ')
+  return PLAIN_SOURCE.test(unquoted) && (zsh || !unquoted.includes('$'))
+}
+
+function bareAz(raw: string): boolean {
+  let out = raw.trim()
+  for (let stripped = true; stripped; ) {
+    stripped = false
+    for (const prefix of WORD_KEEPING_PREFIXES) {
+      const next = out.replace(prefix, '')
+      if (next !== out) {
+        out = next
+        stripped = true
+      }
+    }
+  }
+  return /^az\s/.test(out)
+}
+
+// Commands that can sit beside the az PR command without moving it to
+// another directory, org or config.
+// Not printf (`-v HOME`), sort (`-o`), rg (`--pre`) or grep, which may be
+// an alias for rg.
+const STAYS_PUT = new Set(['jq', 'echo', 'head', 'tail', 'cat', 'wc', 'true', 'sleep'])
+
+// The az PR command runs where the session is, as the bypass lookup does:
+// beside it only commands known to stay put and other `az repos` calls, no
+// prefix on it, nothing in a `$(...)`. A `cd` however it is spelled asks.
+function runsInSessionDir(command: string, gates: readonly Rule[]): boolean {
+  // A substitution anywhere, even inside double quotes beside an echo, runs
+  // a command the checks below never see.
+  if (/\$\(|`/.test(command)) return false
+  const outer = outerSegments(command)
+  if (outer.some(segment => /[^\x20-\x7e\t]/.test(segment))) return false
+  if (outer.filter(s => isGated(gates, s)).length !== commandSegments(command).filter(s => isGated(gates, s)).length) return false
+  return outer.every(segment => {
+    const [first = '', second = ''] = segment.split(/\s+/)
+    const [, , third = '', fourth = ''] = segment.split(/\s+/)
+    if (isGated(gates, segment)) return first === 'az'
+    // A redirect could rewrite az's config before the update reads it.
+    if (/[<>]/.test(segment.replace(/(?:^|\s)(?:\d?>&\d|\d?>\s*\/dev\/null)(?=\s|$)/g, ' '))) return false
+    // Reading the PR is fine beside it; changing its policies is not.
+    const reads = first === 'az' && second === 'repos' && third === 'pr' && (fourth === 'show' || fourth === 'list' || (fourth === 'policy' && segment.split(/\s+/)[4] === 'list'))
+    return STAYS_PUT.has(first) || reads
+  })
+}
+
+// Whether a PR already carries a policy bypass, which completing it sends
+// again. Not knowing counts as yes.
+async function prCarriesBypass($: EngineInterface, values: Readonly<Record<string, string>>): Promise<boolean> {
+  const id = values['PR']
+  if (id === undefined || !/^\d+$/.test(id) || AZ_ELSEWHERE.some(k => values[k] !== undefined)) return true
+  try {
+    const { exitCode, stdout } = await $.process.run(
+      ['az', 'repos', 'pr', 'show', '--id', id, '--query', '[repository.webUrl, completionOptions.bypassPolicy]', '-o', 'json'],
+      { cwd: await $.session.cwd(), timeoutMs: 15000 },
+    )
+    if (exitCode !== 0) return true
+    const parsed: unknown = JSON.parse(stdout)
+    return !Array.isArray(parsed) || parsed[1] === true
+  } catch {
+    return true
+  }
+}
+
+// A lease push to the remote's default branch, or a PR change past branch
+// policy, asks at every level. Checked only where the level would run it.
+async function skipsSafeguard($: EngineInterface, e: object, command: string | undefined, gate: Rule, segments: readonly string[], gates: readonly Rule[]): Promise<boolean> {
+  if (command === undefined) return Reflect.get(e, 'bypassPolicy') === true
+  // soleRemote refuses a GIT_DIR or similar that could point git elsewhere.
+  // A git failure means not knowing, so the dialog asks.
+  if (isLease(gate)) {
+    try {
+      return !(plainCall(command, gates) && (await soleRemote($)) !== undefined && (await leaseOffDefault($, command, gates)))
+    } catch {
+      return true
+    }
+  }
+  if (!gate.skills.includes('confirm-external')) return false
+  if (!runsInSessionDir(command, gates)) return true
+  for (const segment of segments) {
+    const shown = formatCommand(segment)
+    const values = shown.values ?? {}
+    if (shown.name === undefined || values['Bypass policy'] !== undefined || values['Bypass reason'] !== undefined) return true
+    // Another org or subscription is somewhere the lookup didn't check.
+    if (AZ_ELSEWHERE.some(k => values[k] !== undefined)) return true
+    if (shown.name === 'az repos pr update' && (await prCarriesBypass($, values))) return true
+  }
+  return false
+}
+
+async function tiersOf($: EngineInterface, e: object, command: string | undefined, all: readonly Rule[], gates: readonly Rule[], level: Level, zsh: boolean): Promise<Map<Rule, number>> {
+  const parts = command === undefined ? [] : commandParts(command)
+  const out = new Map<Rule, number>()
+  for (const gate of gates) {
+    const ofGate = parts.filter(p => all.find(r => r.target === 'command' && r.pattern.test(p.segment)) === gate)
+    const mine = ofGate.map(p => p.segment)
+    let tier = baseTier(gate)
+    if (gate.skills.includes('confirm-write') && ofGate.length > 0 && !ANSI_QUOTE.test(command ?? '') && ofGate.every(p => bareAz(p.raw) && plainlyWritten(p, zsh) && azRead(p.segment))) tier = READ
+    if (tier > READ && tier <= RUNS_UP_TO[level] && (await skipsSafeguard($, e, command, gate, mine, gates))) tier = SKIPS_SAFEGUARD
+    out.set(gate, tier)
+  }
+  return out
+}
+
+const LEVEL_TEXT: Readonly<Record<Level, string>> = {
+  on: 'on: every gate asks, except REST reads',
+  trusted: 'trusted: Azure DevOps PR updates and votes, MCP PR writes and lease pushes to a feature branch run without asking; posts, commands that lose work and policy bypasses still ask',
+  off: 'off: posts, Azure DevOps PR updates and votes, MCP PR writes and lease pushes to a feature branch run without asking; force pushes, hard resets, forks, az write calls, lease pushes to the default branch, PR changes outside this directory and policy bypasses still ask',
 }
 
 async function sessionKey($: EngineInterface, scope: string | undefined): Promise<string | undefined> {
@@ -96,9 +394,10 @@ async function sessionKey($: EngineInterface, scope: string | undefined): Promis
 
 // Force pushes and hard resets are judged per command, never per project,
 // and so is anything a rule marks confirm-each (a fork names its target as a
-// plain argument anywhere among its flags, and happens once anyway).
+// plain argument anywhere among its flags, and happens once anyway) or
+// confirm-write (a REST write names its target in a URL).
 function neverAlways(gate: Rule): boolean {
-  return gate.skills.includes('confirm-destructive') || gate.skills.includes('confirm-each')
+  return gate.skills.includes('confirm-destructive') || gate.skills.includes('confirm-each') || gate.skills.includes('confirm-write')
 }
 
 // "Always" covers only calls whose every word is known not to pick another
@@ -622,41 +921,61 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
-    if (!(await isOff($))) return next(e)
-    return next({ ...e, props: { ...e.props, modes: [...e.props.modes, 'approvals off'] } })
+    const id = await $.session.id().catch(() => undefined)
+    const level = id === undefined ? undefined : shownLevels.get(id)
+    if (level === undefined || level === 'on') return next(e)
+    return next({ ...e, props: { ...e.props, modes: [...e.props.modes, level === 'off' ? 'approvals off' : 'approvals trusted'] } })
   })
 
   on('session.start', async ($, e, next) => {
     await loadRules($)
     await $.command.register({
       name: 'gates',
-      description: 'List the approval gates always allowed, reset them, or switch the approval dialogs on or off for this session',
-      argumentHint: '[reset|on|off]',
+      description: 'Show the approval level and what is always allowed, reset both, or set the level (on, trusted, off) for this session or, with "project", this project',
+      argumentHint: '[reset|on|trusted|off] [project]',
     })
+    await levelOf($)
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'gates' }, async ($, e) => {
-    const arg = e.args.trim()
-    if (arg === 'on' || arg === 'off') {
-      // The model must not switch off the dialogs that ask about its own calls.
+    const [arg = '', where, ...extra] = e.args.trim().split(/\s+/)
+    if (!isLevel(arg) && (where !== undefined || (arg !== '' && arg !== 'reset'))) return { text: 'usage: /gates [reset | on|trusted|off [project]]' }
+    if (isLevel(arg)) {
+      // The model must not lower the dialogs that ask about its own calls.
       const by = e.origin?.kind
-      if (by !== 'composer' && by !== 'bridge') return { text: 'only the person can switch approvals, by typing /gates on or /gates off.' }
+      if (by !== 'composer' && by !== 'bridge') return { text: 'only the person can set the approval level, by typing /gates on, /gates trusted or /gates off.' }
+      if (extra.length > 0 || (where !== undefined && where !== 'project')) return { text: 'usage: /gates [reset | on|trusted|off [project]]' }
       try {
-        await setOff($, arg === 'off')
+        const id = await $.session.id()
+        if (where === 'project') {
+          const project = await projectKey($)
+          if (project === undefined) return { text: 'not in a git repo, so there is no project to save a level for; /gates <level> sets it for this session.' }
+          await saveLevel($, project, arg)
+          sessionLevels.delete(id)
+        } else {
+          sessionLevels.set(id, arg)
+        }
+        await levelOf($)
       } catch {
-        return { text: 'could not switch approvals.' }
+        return { text: 'could not set the approval level.' }
       }
-      return { text: arg === 'off' ? 'approvals are off for this session; force pushes, hard resets and forks still ask.' : 'approvals are on.' }
+      if (where !== 'project') return { text: `approvals for this session: ${LEVEL_TEXT[arg]}.` }
+      if (arg === 'on') return { text: `this project no longer has a saved level; approvals ${LEVEL_TEXT[arg]}.` }
+      return { text: `approvals saved for this project: ${LEVEL_TEXT[arg]}.` }
     }
     let allowed: Map<string, Set<string>>
     let all: Rule[]
     let prefix: string | undefined
     try {
-      if (e.args.trim() === 'reset') {
+      if (arg === 'reset') {
         sessionAllowed.clear()
+        sessionLevels.clear()
+        shownLevels.clear()
         await $.store.delete(STORE_KEY)
-        return { text: 'every gate asks again, in every project.' }
+        await $.store.delete(LEVELS_KEY)
+        await levelOf($)
+        return { text: 'every gate asks again, except REST reads, in every project and in every session of this window.' }
       }
       allowed = await readAllowed($)
       all = await loadRules($)
@@ -676,7 +995,10 @@ export const register: Register = on => {
     const mine = new Map<string, Set<string>>()
     for (const [key, ids] of sessionAllowed) if (prefix !== undefined && key.startsWith(prefix)) mine.set(key.slice(prefix.length), ids)
     const session = list(mine)
-    const status = (await isOff($)) ? ['approvals are off for this session (/gates on).'] : []
+    const current = await levelOf($)
+    const status = [
+      `approvals are ${current.level}${current.from === 'default' ? '' : current.from === 'project' ? ' for this project' : ' for this session'}: ${LEVEL_TEXT[current.level].slice(current.level.length + 2)}.`,
+    ]
     if (always.length === 0 && session.length === 0) return { text: [...status, 'no gates are always allowed.'].join('\n') }
     return {
       text: [
@@ -717,7 +1039,8 @@ export const register: Register = on => {
   })
   on('session.end', ($, e, next) => {
     loaded.clear()
-    gatesOff.delete(e.sessionId)
+    sessionLevels.delete(e.sessionId)
+    shownLevels.delete(e.sessionId)
     for (const key of sessionAllowed.keys()) if (key.startsWith(`${e.sessionId}\n`)) sessionAllowed.delete(key)
     return next(e)
   })
@@ -748,19 +1071,25 @@ export const register: Register = on => {
       let refusal: string | undefined
       try {
         // Without a scope the dialog still asks, just without "always".
+        const { level } = await levelOf($)
         const zsh = command !== undefined && (await runsUnderZsh($))
+        const tiers = await tiersOf($, e, command, all, verdict.gates, level, zsh)
+        const tierOf = (g: Rule) => tiers.get(g) ?? LOSES_WORK
+        // Reads run at every level, without a transcript line.
+        const gates = verdict.gates.filter(g => tierOf(g) > READ)
+        if (gates.length === 0) return next(e)
         const formatted = command !== undefined ? formatCommand(command, zsh) : formatTool(e)
-        const scope = await scopeOf($, e, command, formatted, verdict.gates).catch(() => undefined)
+        const scope = await scopeOf($, e, command, formatted, gates).catch(() => undefined)
         const session = await sessionKey($, scope)
         const allowed = await allowedIn($, scope, session)
-        // Off skips the dialogs a person may always-allow; force pushes, hard
-        // resets and confirm-each calls are judged per call even then.
-        const off = await isOff($)
-        const asking = verdict.gates.filter(g => neverAlways(g) || (!off && !allowed.has(ruleId(g))))
+        const byLevel = gates.filter(g => tierOf(g) <= RUNS_UP_TO[level])
+        const asking = gates.filter(g => tierOf(g) > RUNS_UP_TO[level] && (neverAlways(g) || !allowed.has(ruleId(g))))
         if (asking.length === 0) {
-          const why = off ? 'approvals are off (/gates on)' : `allowed in ${scope ?? 'this project'} (/gates to review)`
+          const why = byLevel.length > 0 ? `approvals are ${level} (/gates on)` : `allowed in ${scope ?? 'this project'} (/gates to review)`
           $.ui.log(`skill-router: ${why}: ${oneLine(preview(formatted.text))}`)
         } else {
+          // Every gated command counts as known here, reads included: one the
+          // level lets through runs too, and isn't a `cd`.
           const files = command !== undefined ? await bodyFiles($, command, formatted, verdict.gates) : ''
           // Named by a gate still asking, not one already allowed.
           const named = command !== undefined ? gatedHead(formatted, command, all, asking, zsh) : formatted

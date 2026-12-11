@@ -41,6 +41,8 @@ const commands: Array<[string, string]> = [
   ['az repos pr list --creator me@example.com', 'allow'],
   ['git push --force origin main', 'gate'],
   ['git push --force-with-lease', 'gate:confirm-destructive'],
+  ['az --debug repos pr update --id 1 --status completed', 'gate:confirm-external'],
+  ['az --subscription x --only-show-errors rest --method post --url u', 'gate:confirm-write'],
   ['git push -q --force-with-lease origin fix/atomic-release-push', 'gate:confirm-lease'],
   ['git push origin fix/x --force-with-lease -u', 'gate:confirm-lease'],
   ['git push --quiet origin --force-with-lease fix/x', 'gate:confirm-lease'],
